@@ -250,14 +250,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ),
                     TextButton(
                       onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'The login screen will be added next.',
-                            ),
-                          ),
-                        );
-                      },
+  Navigator.pushNamed(context, '/login');
+},
                       child: const Text('Log in'),
                     ),
                   ],
