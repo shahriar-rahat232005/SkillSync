@@ -85,16 +85,28 @@ class HomeScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Find the right people, share your ideas, '
-                'and turn your plans into real projects.',
-                style: TextStyle(
-                  fontSize: 15,
-                  height: 1.6,
-                  color: _mutedColor,
-                ),
-              ),
-              const SizedBox(height: 24),
+              
+const Text(
+  'Find the right people, share your ideas, '
+  'and turn your plans into real projects.',
+  style: TextStyle(
+    fontSize: 15,
+    height: 1.6,
+    color: _mutedColor,
+  ),
+),
+
+// Temporary button to test registration.
+const SizedBox(height: 16),
+OutlinedButton(
+  onPressed: () {
+    Navigator.pushNamed(context, '/register');
+  },
+  child: const Text('Test Registration Screen'),
+),
+
+const SizedBox(height: 24),
+
 
               // Search projects and collaborators.
               TextField(
