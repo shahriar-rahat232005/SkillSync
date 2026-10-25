@@ -50,14 +50,23 @@ class HomeScreen extends StatelessWidget {
             ),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Notifications',
-            onPressed: () => _showComingSoon(context, 'Notifications'),
-            icon: const Icon(Icons.notifications_none_rounded),
-          ),
-          const SizedBox(width: 8),
-        ],
+        
+actions: [
+  IconButton(
+    tooltip: 'Account',
+    onPressed: () {
+      Navigator.pushNamed(context, '/auth-welcome');
+    },
+    icon: const Icon(Icons.person_outline_rounded),
+  ),
+  IconButton(
+    tooltip: 'Notifications',
+    onPressed: () => _showComingSoon(context, 'Notifications'),
+    icon: const Icon(Icons.notifications_none_rounded),
+  ),
+  const SizedBox(width: 8),
+],
+
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -97,23 +106,6 @@ const Text(
 ),
 
 
- // Temporary button to test registration.
-const SizedBox(height: 16),
-OutlinedButton(
-  onPressed: () {
-    Navigator.pushNamed(context, '/register');
-  },
-  child: const Text('Test Registration Screen'),
-),
-
-// Temporary button to test login.
-const SizedBox(height: 12),
-OutlinedButton(
-  onPressed: () {
-    Navigator.pushNamed(context, '/login');
-  },
-  child: const Text('Test Login Screen'),
-),
 
 const SizedBox(height: 24),
 
