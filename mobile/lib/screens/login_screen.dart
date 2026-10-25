@@ -43,15 +43,11 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  void _forgotPassword() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Password recovery will be added later.',
-        ),
-      ),
-    );
-  }
+
+void _forgotPassword() {
+  Navigator.pushNamed(context, '/forgot-password');
+}
+
 
   @override
   Widget build(BuildContext context) {
