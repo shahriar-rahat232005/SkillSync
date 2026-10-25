@@ -96,7 +96,8 @@ const Text(
   ),
 ),
 
-// Temporary button to test registration.
+
+ // Temporary button to test registration.
 const SizedBox(height: 16),
 OutlinedButton(
   onPressed: () {
@@ -105,7 +106,17 @@ OutlinedButton(
   child: const Text('Test Registration Screen'),
 ),
 
+// Temporary button to test login.
+const SizedBox(height: 12),
+OutlinedButton(
+  onPressed: () {
+    Navigator.pushNamed(context, '/login');
+  },
+  child: const Text('Test Login Screen'),
+),
+
 const SizedBox(height: 24),
+
 
 
               // Search projects and collaborators.
