@@ -4,7 +4,10 @@ import bcrypt from "bcrypt";
 import { Prisma } from "../generated/prisma/client";
 import { prisma } from "../lib/prisma";
 import { generateAuthToken } from "../config/auth";
-import { registerSchema } from "../validators/auth.validator";
+import {
+  loginSchema,
+  registerSchema,
+} from "../validators/auth.validator";
 
 const router = Router();
 
@@ -117,5 +120,89 @@ router.post("/register", async (req, res) => {
     });
   }
 });
+
+
+router.post("/login", async (req, res) => {
+  try {
+    const validation = loginSchema.safeParse(req.body);
+
+    if (!validation.success) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid login data",
+        errors: validation.error.issues.map((issue) => ({
+          field: issue.path.join("."),
+          message: issue.message,
+        })),
+      });
+      return;
+    }
+
+    const { identifier, password } = validation.data;
+    const normalizedIdentifier = identifier.toLowerCase();
+
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { email: normalizedIdentifier },
+          { username: normalizedIdentifier },
+        ],
+      },
+    });
+
+    if (!user) {
+      res.status(401).json({
+        success: false,
+        message: "Invalid email/username or password",
+      });
+      return;
+    }
+
+    const passwordMatches = await bcrypt.compare(
+      password,
+      user.passwordHash,
+    );
+
+    if (!passwordMatches) {
+      res.status(401).json({
+        success: false,
+        message: "Invalid email/username or password",
+      });
+      return;
+    }
+
+    const token = generateAuthToken({
+      userId: user.id,
+      email: user.email,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Login successful",
+      data: {
+        user: {
+          id: user.id,
+          fullName: user.fullName,
+          username: user.username,
+          email: user.email,
+          phone: user.phone,
+          role: user.role,
+          isEmailVerified: user.isEmailVerified,
+          isPhoneVerified: user.isPhoneVerified,
+          createdAt: user.createdAt,
+        },
+        token,
+      },
+    });
+  } catch (error) {
+    console.error("Login error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "An unexpected error occurred during login",
+    });
+  }
+});
+
 
 export default router;
