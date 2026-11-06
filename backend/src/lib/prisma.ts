@@ -20,6 +20,9 @@ const adapter = new PrismaMariaDb({
   password,
   database,
   connectionLimit: 5,
+
+  // Allow MySQL RSA public key retrieval during authentication.
+  allowPublicKeyRetrieval: true,
 });
 
 export const prisma = new PrismaClient({ adapter });

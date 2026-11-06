@@ -20,10 +20,31 @@ export interface AuthTokenPayload {
   email: string;
 }
 
+// Generate a JWT token.
 export function generateAuthToken(
   payload: AuthTokenPayload,
 ): string {
   return jwt.sign(payload, jwtSecret, {
     expiresIn: jwtExpiresIn as jwt.SignOptions["expiresIn"],
   });
+}
+
+// Verify a JWT token.
+export function verifyAuthToken(
+  token: string,
+): AuthTokenPayload {
+  const decoded = jwt.verify(token, jwtSecret);
+
+  if (
+    typeof decoded === "string" ||
+    typeof decoded.userId !== "string" ||
+    typeof decoded.email !== "string"
+  ) {
+    throw new Error("Invalid authentication token");
+  }
+
+  return {
+    userId: decoded.userId,
+    email: decoded.email,
+  };
 }

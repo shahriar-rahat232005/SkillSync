@@ -1,3 +1,4 @@
+
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -23,6 +24,11 @@ model User {
   role            UserRole @default(USER)
   isEmailVerified Boolean  @default(false)
   isPhoneVerified Boolean  @default(false)
+
+  // Password reset fields
+  passwordResetCodeHash String?   @db.VarChar(255)
+  passwordResetExpiresAt DateTime?
+  passwordResetAttempts  Int      @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

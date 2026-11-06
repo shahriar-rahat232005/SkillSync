@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/utils/validators.dart';
+import '../services/api_service.dart';
 import '../widgets/forms/app_password_field.dart';
 import '../widgets/forms/app_text_field.dart';
 
@@ -19,6 +20,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
 
   bool _rememberMe = false;
+  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -27,27 +29,56 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _signIn() {
+  Future<void> _signIn() async {
     FocusScope.of(context).unfocus();
 
     if (!_formKey.currentState!.validate()) {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Form validated! Authentication will be connected later.',
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final response = await ApiService.login(
+        identifier: _emailController.text.trim(),
+        password: _passwordController.text,
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            response['message'] ?? 'Login successful',
+          ),
         ),
-      ),
-    );
+      );
+
+      Navigator.pushReplacementNamed(context, '/');
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
   }
 
-
-void _forgotPassword() {
-  Navigator.pushNamed(context, '/forgot-password');
-}
-
+  void _forgotPassword() {
+    Navigator.pushNamed(context, '/forgot-password');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -74,6 +105,7 @@ void _forgotPassword() {
                       color: Color(0xFF3157D5),
                     ),
                     const SizedBox(height: 16),
+
                     Text(
                       'Welcome back!',
                       textAlign: TextAlign.center,
@@ -85,6 +117,7 @@ void _forgotPassword() {
                           ),
                     ),
                     const SizedBox(height: 8),
+
                     Text(
                       'Sign in to continue your collaboration journey.',
                       textAlign: TextAlign.center,
@@ -103,7 +136,7 @@ void _forgotPassword() {
                       hint: 'Enter your email address',
                       keyboardType: TextInputType.emailAddress,
                       prefixIcon: Icons.email_outlined,
-                      validator: AppValidators.email,
+                      validator: AppValidators.loginIdentifier,
                     ),
                     const SizedBox(height: 20),
 
@@ -140,14 +173,23 @@ void _forgotPassword() {
                     SizedBox(
                       height: 52,
                       child: FilledButton(
-                        onPressed: _signIn,
-                        child: const Text(
-                          'Sign In',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        onPressed: _isLoading ? null : _signIn,
+                        child: _isLoading
+                            ? const SizedBox(
+                                height: 22,
+                                width: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Sign In',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                       ),
                     ),
                     const SizedBox(height: 24),

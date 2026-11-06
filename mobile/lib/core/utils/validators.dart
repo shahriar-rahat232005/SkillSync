@@ -13,6 +13,7 @@ class AppValidators {
     return null;
   }
 
+  // Email validation (used during registration).
   static String? email(String? value) {
     final requiredError = requiredField(
       value,
@@ -24,6 +25,7 @@ class AppValidators {
     }
 
     final emailValue = value!.trim();
+
     final emailPattern = RegExp(
       r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$",
     );
@@ -35,6 +37,36 @@ class AppValidators {
     return null;
   }
 
+  // Login validation (accepts email OR username).
+  static String? loginIdentifier(String? value) {
+    final requiredError = requiredField(
+      value,
+      fieldName: 'Email or username',
+    );
+
+    if (requiredError != null) {
+      return requiredError;
+    }
+
+    final identifier = value!.trim();
+
+    final emailPattern = RegExp(
+      r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$",
+    );
+
+    final usernamePattern = RegExp(
+      r'^[A-Za-z0-9_]{3,30}$',
+    );
+
+    if (!emailPattern.hasMatch(identifier) &&
+        !usernamePattern.hasMatch(identifier)) {
+      return 'Enter a valid email address or username.';
+    }
+
+    return null;
+  }
+
+  // Password validation.
   static String? password(String? value) {
     final requiredError = requiredField(
       value,
@@ -52,6 +84,7 @@ class AppValidators {
     return null;
   }
 
+  // Confirm password validation.
   static String? confirmPassword(
     String? value,
     String originalPassword,

@@ -6,7 +6,9 @@ void main() {
   testWidgets('SkillSync app displays its home screen', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(const SkillSyncApp());
+    await tester.pumpWidget(
+  const SkillSyncApp(isLoggedIn: false),
+);
 
     expect(find.text('Build something\namazing together.'), findsOneWidget);
     expect(find.text('Discover Projects'), findsOneWidget);

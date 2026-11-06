@@ -50,23 +50,22 @@ class HomeScreen extends StatelessWidget {
             ),
           ],
         ),
-        
-actions: [
-  IconButton(
-    tooltip: 'Account',
-    onPressed: () {
-      Navigator.pushNamed(context, '/auth-welcome');
-    },
-    icon: const Icon(Icons.person_outline_rounded),
-  ),
-  IconButton(
-    tooltip: 'Notifications',
-    onPressed: () => _showComingSoon(context, 'Notifications'),
-    icon: const Icon(Icons.notifications_none_rounded),
-  ),
-  const SizedBox(width: 8),
-],
-
+        actions: [
+          IconButton(
+            tooltip: 'Account',
+            onPressed: () {
+              Navigator.pushNamed(context, '/auth-welcome');
+            },
+            icon: const Icon(Icons.person_outline_rounded),
+          ),
+          IconButton(
+            tooltip: 'Notifications',
+            onPressed: () =>
+                _showComingSoon(context, 'Notifications'),
+            icon: const Icon(Icons.notifications_none_rounded),
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -94,22 +93,16 @@ actions: [
                 ),
               ),
               const SizedBox(height: 12),
-              
-const Text(
-  'Find the right people, share your ideas, '
-  'and turn your plans into real projects.',
-  style: TextStyle(
-    fontSize: 15,
-    height: 1.6,
-    color: _mutedColor,
-  ),
-),
-
-
-
-const SizedBox(height: 24),
-
-
+              const Text(
+                'Find the right people, share your ideas, '
+                'and turn your plans into real projects.',
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 1.6,
+                  color: _mutedColor,
+                ),
+              ),
+              const SizedBox(height: 24),
 
               // Search projects and collaborators.
               TextField(
@@ -331,6 +324,13 @@ const SizedBox(height: 24),
         onTap: (index) {
           if (index == 0) return;
 
+          // Open the actual Profile screen.
+          if (index == 4) {
+            Navigator.pushNamed(context, '/profile');
+            return;
+          }
+
+          // Other features are not implemented yet.
           final sections = [
             'Home',
             'Discover',

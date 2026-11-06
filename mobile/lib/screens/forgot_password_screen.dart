@@ -2,7 +2,9 @@
 import 'package:flutter/material.dart';
 
 import '../core/utils/validators.dart';
+import '../services/api_service.dart';
 import '../widgets/forms/app_text_field.dart';
+import 'verify_reset_code_screen.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -17,26 +19,67 @@ class _ForgotPasswordScreenState
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
 
+  bool _isLoading = false;
+
   @override
   void dispose() {
     _emailController.dispose();
     super.dispose();
   }
 
-  void _sendResetLink() {
+  Future<void> _sendResetCode() async {
     FocusScope.of(context).unfocus();
 
     if (!_formKey.currentState!.validate()) {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Email validated! Password reset will be connected later.',
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final email = _emailController.text.trim();
+
+      await ApiService.requestPasswordReset(
+        email: email,
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'If your account exists, a reset code has been sent.',
+          ),
         ),
-      ),
-    );
+      );
+
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => VerifyResetCodeScreen(
+            email: email,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
   }
 
   @override
@@ -77,8 +120,8 @@ class _ForgotPasswordScreenState
                     const SizedBox(height: 12),
                     Text(
                       'Enter the email address associated with '
-                      'your account. We will help you reset '
-                      'your password.',
+                      'your account. We will send you a '
+                      'six-digit password reset code.',
                       textAlign: TextAlign.center,
                       style: Theme.of(context)
                           .textTheme
@@ -100,14 +143,24 @@ class _ForgotPasswordScreenState
                     SizedBox(
                       height: 52,
                       child: FilledButton(
-                        onPressed: _sendResetLink,
-                        child: const Text(
-                          'Send Reset Link',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        onPressed:
+                            _isLoading ? null : _sendResetCode,
+                        child: _isLoading
+                            ? const SizedBox(
+                                height: 22,
+                                width: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Send Reset Code',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                       ),
                     ),
                     const SizedBox(height: 16),

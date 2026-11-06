@@ -1,10 +1,12 @@
 
 import 'package:flutter/material.dart';
 
+import 'auth_guard.dart';
 import '../screens/auth_welcome_screen.dart';
 import '../screens/forgot_password_screen.dart';
 import '../screens/home_screen.dart';
 import '../screens/login_screen.dart';
+import '../screens/profile_screen.dart';
 import '../screens/register_screen.dart';
 
 class SkillSyncRoutes {
@@ -15,14 +17,28 @@ class SkillSyncRoutes {
   static const String login = '/login';
   static const String forgotPassword = '/forgot-password';
   static const String authWelcome = '/auth-welcome';
+  static const String profile = '/profile';
 
   static Map<String, WidgetBuilder> get routes => {
-        home: (context) => const HomeScreen(),
+        // Protected route: requires a valid JWT.
+        home: (context) => const AuthGuard(
+              child: HomeScreen(),
+            ),
+
+        // Public routes.
         register: (context) => const RegisterScreen(),
         login: (context) => const LoginScreen(),
         forgotPassword: (context) =>
             const ForgotPasswordScreen(),
-        authWelcome: (context) =>
-            const AuthWelcomeScreen(),
+
+        // Protected route: Account screen.
+        authWelcome: (context) => const AuthGuard(
+              child: AuthWelcomeScreen(),
+            ),
+
+        // Protected route: Profile screen.
+        profile: (context) => const AuthGuard(
+              child: ProfileScreen(),
+            ),
       };
 }

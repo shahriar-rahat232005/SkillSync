@@ -1,11 +1,17 @@
 
 import 'package:flutter/material.dart';
+
 import '../core/constants/app_constants.dart';
 import '../core/theme/app_theme.dart';
 import 'routes.dart';
 
 class SkillSyncApp extends StatelessWidget {
-  const SkillSyncApp({super.key});
+  final bool isLoggedIn;
+
+  const SkillSyncApp({
+    super.key,
+    required this.isLoggedIn,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -13,7 +19,12 @@ class SkillSyncApp extends StatelessWidget {
       title: AppConstants.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      initialRoute: SkillSyncRoutes.home,
+
+      // Choose the initial screen based on saved login status.
+      initialRoute: isLoggedIn
+          ? SkillSyncRoutes.home
+          : SkillSyncRoutes.login,
+
       routes: SkillSyncRoutes.routes,
     );
   }

@@ -1,6 +1,8 @@
 
 import 'package:flutter/material.dart';
 
+import '../services/api_service.dart';
+
 import '../core/utils/validators.dart';
 import '../widgets/forms/app_password_field.dart';
 import '../widgets/forms/app_text_field.dart';
@@ -23,6 +25,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _confirmPasswordController = TextEditingController();
 
   bool _acceptedTerms = false;
+  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -35,32 +38,69 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-  void _register() {
-    FocusScope.of(context).unfocus();
 
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
+Future<void> _register() async {
+  FocusScope.of(context).unfocus();
 
-    if (!_acceptedTerms) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please accept the terms to continue.'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
+  if (!_formKey.currentState!.validate()) {
+    return;
+  }
 
+  if (!_acceptedTerms) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
+        content: Text('Please accept the terms to continue.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    return;
+  }
+
+  setState(() {
+    _isLoading = true;
+  });
+
+  try {
+    final response = await ApiService.register(
+      fullName: _nameController.text.trim(),
+      username: _usernameController.text.trim(),
+      email: _emailController.text.trim(),
+      phone: _phoneController.text.trim(),
+      password: _passwordController.text,
+    );
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
         content: Text(
-          'Form validated! Account creation will be connected later.',
+          response['message'] ?? 'Account created successfully',
         ),
         behavior: SnackBarBehavior.floating,
       ),
     );
+
+    Navigator.pushReplacementNamed(context, '/login');
+  } catch (error) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error.toString().replaceFirst('Exception: ', ''),
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  } finally {
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
   }
+}
+
 
   @override
   Widget build(BuildContext context) {
@@ -223,20 +263,29 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 SizedBox(
                   height: 52,
                   child: FilledButton(
-                    onPressed: _register,
+                    onPressed: _isLoading ? null : _register,
                     style: FilledButton.styleFrom(
                       backgroundColor: primaryColor,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    child: const Text(
-                      'Create Account',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                    child: _isLoading
+    ? const SizedBox(
+        height: 22,
+        width: 22,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: Colors.white,
+        ),
+      )
+    : const Text(
+        'Create Account',
+        style: TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
                   ),
                 ),
                 const SizedBox(height: 20),
