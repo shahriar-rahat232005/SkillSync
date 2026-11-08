@@ -1,6 +1,8 @@
 
 import express from "express";
 import authRoutes from "./routes/auth.routes";
+import projectRoutes from "./routes/project.routes";
+import joinRequestRoutes from "./routes/join-request.routes";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -16,6 +18,8 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/projects", projectRoutes);
+app.use("/api", joinRequestRoutes);
 
 app.listen(PORT, () => {
   console.log(`SkillSync backend running at http://localhost:${PORT}`);
