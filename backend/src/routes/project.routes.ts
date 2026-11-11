@@ -204,6 +204,77 @@ router.get("/", async (req, res) => {
 });
 
 
+// Get projects created by the logged-in user.
+router.get(
+  "/my",
+  authenticate,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const page = Math.max(1, Number(req.query.page) || 1);
+      const limit = Math.min(
+        50,
+        Math.max(1, Number(req.query.limit) || 10),
+      );
+
+      const where = {
+        ownerId: req.userId!,
+      };
+
+      const projects = await prisma.project.findMany({
+        where,
+        include: {
+          owner: {
+            select: {
+              id: true,
+              fullName: true,
+              username: true,
+            },
+          },
+          requiredSkills: true,
+          _count: {
+            select: {
+              joinRequests: true,
+            },
+          },
+        },
+        orderBy: {
+          createdAt: "desc",
+        },
+        skip: (page - 1) * limit,
+        take: limit,
+      });
+
+      const totalProjects = await prisma.project.count({
+        where,
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Your projects retrieved successfully",
+        data: {
+          projects,
+          pagination: {
+            currentPage: page,
+            pageSize: limit,
+            totalProjects,
+            totalPages: Math.ceil(totalProjects / limit),
+          },
+        },
+      });
+    } catch (error) {
+      console.error("Get my projects error:", error);
+
+      res.status(500).json({
+        success: false,
+        message:
+          "An unexpected error occurred while retrieving your projects",
+      });
+    }
+  },
+);
+
+
+
 // Get project details.
 router.get("/:id", async (req, res) => {
   try {

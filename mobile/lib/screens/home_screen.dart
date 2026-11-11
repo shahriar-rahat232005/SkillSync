@@ -2,6 +2,8 @@
 import 'package:flutter/material.dart';
 
 import '../core/constants/app_constants.dart';
+import 'my_projects/my_projects_screen.dart';
+import 'projects/create_project_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -15,6 +17,15 @@ class HomeScreen extends StatelessWidget {
       SnackBar(
         content: Text('$feature will be available in a future step.'),
         behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _openCreateProject(BuildContext context) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const CreateProjectScreen(),
       ),
     );
   }
@@ -164,10 +175,12 @@ class HomeScreen extends StatelessWidget {
                 buttonLabel: 'Explore projects',
                 backgroundColor: const Color(0xFF3157D5),
                 iconBackgroundColor: Colors.white24,
-                onTap: () => _showComingSoon(
-                  context,
-                  'Project discovery',
-                ),
+                onTap: () {
+                  Navigator.pushNamed(
+                    context,
+                    '/discover-projects',
+                  );
+                },
               ),
               const SizedBox(height: 14),
               _FeatureCard(
@@ -291,10 +304,7 @@ class HomeScreen extends StatelessWidget {
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton.icon(
-                        onPressed: () => _showComingSoon(
-                          context,
-                          'Create project',
-                        ),
+                        onPressed: () => _openCreateProject(context),
                         icon: const Icon(Icons.add_rounded),
                         label: const Text('Create a project'),
                         style: FilledButton.styleFrom(
@@ -324,8 +334,34 @@ class HomeScreen extends StatelessWidget {
         onTap: (index) {
           if (index == 0) return;
 
-          // Open the actual Profile screen.
-          if (index == 4) {
+          // Open Project Discovery.
+          if (index == 1) {
+            Navigator.pushNamed(
+              context,
+              '/discover-projects',
+            );
+            return;
+          }
+
+          // Open My Projects.
+          if (index == 2) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const MyProjectsScreen(),
+              ),
+            );
+            return;
+          }
+
+          // Open Create Project.
+          if (index == 3) {
+            _openCreateProject(context);
+            return;
+          }
+
+          // Open Profile.
+          if (index == 5) {
             Navigator.pushNamed(context, '/profile');
             return;
           }
@@ -334,6 +370,7 @@ class HomeScreen extends StatelessWidget {
           final sections = [
             'Home',
             'Discover',
+            'My Projects',
             'Create',
             'Messages',
             'Profile',
@@ -349,6 +386,10 @@ class HomeScreen extends StatelessWidget {
           BottomNavigationBarItem(
             icon: Icon(Icons.explore_outlined),
             label: 'Discover',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.folder_outlined),
+            label: 'My Projects',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.add_box_outlined),

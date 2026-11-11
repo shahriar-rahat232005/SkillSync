@@ -1,0 +1,546 @@
+
+import 'package:flutter/material.dart';
+
+import '../../models/project.dart';
+import '../../services/project_service.dart';
+
+class EditProjectScreen extends StatefulWidget {
+  final Project project;
+
+  const EditProjectScreen({
+    super.key,
+    required this.project,
+  });
+
+  @override
+  State<EditProjectScreen> createState() =>
+      _EditProjectScreenState();
+}
+
+class _EditProjectScreenState extends State<EditProjectScreen> {
+  final _formKey = GlobalKey<FormState>();
+
+  late final TextEditingController _titleController;
+  late final TextEditingController _descriptionController;
+  late final TextEditingController _skillsController;
+  late final TextEditingController _locationController;
+
+  late String _selectedCategory;
+  late int _teamSize;
+  DateTime? _selectedDeadline;
+
+  bool _isSubmitting = false;
+
+  final List<Map<String, String>> _categories = [
+    {'value': 'RESEARCH', 'label': 'Research'},
+    {'value': 'PROGRAMMING', 'label': 'Programming'},
+    {'value': 'ACADEMIC', 'label': 'Academic'},
+    {'value': 'STARTUP', 'label': 'Startup'},
+    {'value': 'CREATIVE', 'label': 'Creative'},
+    {'value': 'TECHNICAL', 'label': 'Technical'},
+    {'value': 'OTHER', 'label': 'Other'},
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+
+    final project = widget.project;
+
+    _titleController = TextEditingController(
+      text: project.title,
+    );
+
+    _descriptionController = TextEditingController(
+      text: project.description,
+    );
+
+    _skillsController = TextEditingController(
+      text: project.requiredSkills
+          .map((skill) => skill.skillName)
+          .join(', '),
+    );
+
+    _locationController = TextEditingController(
+      text: project.location ?? '',
+    );
+
+    _selectedCategory = project.category;
+    _teamSize = project.teamSize;
+    _selectedDeadline = project.deadline;
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _descriptionController.dispose();
+    _skillsController.dispose();
+    _locationController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _selectDeadline() async {
+    final now = DateTime.now();
+
+    final selectedDate = await showDatePicker(
+      context: context,
+      initialDate: _selectedDeadline ?? now.add(
+        const Duration(days: 30),
+      ),
+      firstDate: now,
+      lastDate: DateTime(now.year + 5),
+    );
+
+    if (selectedDate != null && mounted) {
+      setState(() {
+        _selectedDeadline = selectedDate;
+      });
+    }
+  }
+
+  Future<void> _updateProject() async {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    final skills = _skillsController.text
+        .split(',')
+        .map((skill) => skill.trim())
+        .where((skill) => skill.isNotEmpty)
+        .toList();
+
+    final uniqueSkills = skills
+        .map((skill) => skill.toLowerCase())
+        .toSet();
+
+    if (skills.isEmpty || skills.length > 20) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Enter between 1 and 20 required skills.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (uniqueSkills.length != skills.length) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Duplicate skills are not allowed.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+    });
+
+    try {
+      final updatedProject = await ProjectService.updateProject(
+        projectId: widget.project.id,
+        updates: {
+          'title': _titleController.text.trim(),
+          'description': _descriptionController.text.trim(),
+          'category': _selectedCategory,
+          'skills': skills,
+          'location': _locationController.text.trim().isEmpty
+              ? null
+              : _locationController.text.trim(),
+          'teamSize': _teamSize,
+          'deadline': _selectedDeadline?.toUtc().toIso8601String(),
+        },
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Project updated successfully!'),
+          backgroundColor: Colors.green,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+
+      Navigator.pop(context, updatedProject);
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
+  }
+
+  InputDecoration _inputDecoration({
+    required String label,
+    required String hint,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      filled: true,
+      fillColor: Colors.white,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(
+          color: Color(0xFFE0E5EF),
+        ),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(
+          color: Color(0xFF3157D5),
+          width: 1.5,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionTitle(String title, IconData icon) {
+    return Row(
+      children: [
+        Icon(
+          icon,
+          color: const Color(0xFF3157D5),
+          size: 21,
+        ),
+        const SizedBox(width: 9),
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF172033),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F7FB),
+      appBar: AppBar(
+        title: const Text(
+          'Edit Project',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(18),
+          children: [
+            const Text(
+              'Update your project.',
+              style: TextStyle(
+                fontSize: 25,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF172033),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Make changes to your project information '
+              'and save your updates.',
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.5,
+                color: Colors.grey.shade700,
+              ),
+            ),
+            const SizedBox(height: 26),
+
+            _buildSectionTitle(
+              'Project Information',
+              Icons.description_outlined,
+            ),
+            const SizedBox(height: 16),
+
+            TextFormField(
+              controller: _titleController,
+              maxLength: 191,
+              decoration: _inputDecoration(
+                label: 'Project Title',
+                hint: 'Enter project title',
+              ),
+              validator: (value) {
+                final text = value?.trim() ?? '';
+
+                if (text.length < 3) {
+                  return 'Title must contain at least 3 characters.';
+                }
+
+                return null;
+              },
+            ),
+            const SizedBox(height: 12),
+
+            TextFormField(
+              controller: _descriptionController,
+              maxLines: 5,
+              maxLength: 2000,
+              decoration: _inputDecoration(
+                label: 'Project Description',
+                hint: 'Describe your project...',
+              ),
+              validator: (value) {
+                final text = value?.trim() ?? '';
+
+                if (text.length < 20) {
+                  return 'Description must contain at least 20 characters.';
+                }
+
+                return null;
+              },
+            ),
+            const SizedBox(height: 12),
+
+            DropdownButtonFormField<String>(
+              initialValue: _selectedCategory,
+              decoration: _inputDecoration(
+                label: 'Project Category',
+                hint: 'Select category',
+              ),
+              items: _categories.map((category) {
+                return DropdownMenuItem<String>(
+                  value: category['value'],
+                  child: Text(category['label']!),
+                );
+              }).toList(),
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() {
+                    _selectedCategory = value;
+                  });
+                }
+              },
+            ),
+
+            const SizedBox(height: 28),
+
+            _buildSectionTitle(
+              'Required Skills',
+              Icons.code_rounded,
+            ),
+            const SizedBox(height: 12),
+
+            TextFormField(
+              controller: _skillsController,
+              maxLines: 3,
+              decoration: _inputDecoration(
+                label: 'Required Skills',
+                hint: 'Flutter, Dart, Node.js',
+              ),
+              validator: (value) {
+                final skills = (value ?? '')
+                    .split(',')
+                    .map((skill) => skill.trim())
+                    .where((skill) => skill.isNotEmpty)
+                    .toList();
+
+                if (skills.isEmpty) {
+                  return 'Enter at least one required skill.';
+                }
+
+                if (skills.length > 20) {
+                  return 'You can enter at most 20 skills.';
+                }
+
+                if (skills.any((skill) => skill.length > 100)) {
+                  return 'Each skill must be 100 characters or fewer.';
+                }
+
+                return null;
+              },
+            ),
+
+            const SizedBox(height: 28),
+
+            _buildSectionTitle(
+              'Team Information',
+              Icons.groups_outlined,
+            ),
+            const SizedBox(height: 16),
+
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: const Color(0xFFE0E5EF),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Maximum Team Size',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      IconButton(
+                        onPressed: _teamSize > 2
+                            ? () {
+                                setState(() {
+                                  _teamSize--;
+                                });
+                              }
+                            : null,
+                        icon: const Icon(
+                          Icons.remove_circle_outline,
+                        ),
+                      ),
+                      Expanded(
+                        child: Center(
+                          child: Text(
+                            '$_teamSize Members',
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF3157D5),
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _teamSize < 50
+                            ? () {
+                                setState(() {
+                                  _teamSize++;
+                                });
+                              }
+                            : null,
+                        icon: const Icon(
+                          Icons.add_circle_outline,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    'Including you as the project owner. '
+                    'Choose between 2 and 50 members.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 28),
+
+            _buildSectionTitle(
+              'Additional Information',
+              Icons.info_outline,
+            ),
+            const SizedBox(height: 16),
+
+            TextFormField(
+              controller: _locationController,
+              maxLength: 191,
+              decoration: _inputDecoration(
+                label: 'Location (Optional)',
+                hint: 'e.g. Chittagong, Bangladesh',
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            InkWell(
+              onTap: _selectDeadline,
+              borderRadius: BorderRadius.circular(12),
+              child: InputDecorator(
+                decoration: _inputDecoration(
+                  label: 'Project Deadline (Optional)',
+                  hint: 'Select a deadline',
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _selectedDeadline == null
+                            ? 'No deadline selected'
+                            : '${_selectedDeadline!.day.toString().padLeft(2, '0')}/'
+                              '${_selectedDeadline!.month.toString().padLeft(2, '0')}/'
+                              '${_selectedDeadline!.year}',
+                        style: TextStyle(
+                          color: _selectedDeadline == null
+                              ? Colors.grey
+                              : Colors.black87,
+                        ),
+                      ),
+                    ),
+                    const Icon(
+                      Icons.calendar_month_outlined,
+                      color: Color(0xFF3157D5),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 32),
+
+            SizedBox(
+              height: 54,
+              child: FilledButton.icon(
+                onPressed: _isSubmitting ? null : _updateProject,
+                icon: _isSubmitting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.save_outlined),
+                label: Text(
+                  _isSubmitting
+                      ? 'Saving Changes...'
+                      : 'Save Changes',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF3157D5),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 24),
+          ],
+        ),
+      ),
+    );
+  }
+}

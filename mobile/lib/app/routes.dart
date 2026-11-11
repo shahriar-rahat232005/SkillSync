@@ -8,6 +8,7 @@ import '../screens/home_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/profile_screen.dart';
 import '../screens/register_screen.dart';
+import '../screens/projects/project_discovery_screen.dart';
 
 class SkillSyncRoutes {
   SkillSyncRoutes._();
@@ -18,6 +19,7 @@ class SkillSyncRoutes {
   static const String forgotPassword = '/forgot-password';
   static const String authWelcome = '/auth-welcome';
   static const String profile = '/profile';
+  static const String projectDiscovery = '/discover-projects';
 
   static Map<String, WidgetBuilder> get routes => {
         // Protected route: requires a valid JWT.
@@ -39,6 +41,11 @@ class SkillSyncRoutes {
         // Protected route: Profile screen.
         profile: (context) => const AuthGuard(
               child: ProfileScreen(),
+            ),
+
+        // Protected route: Project Discovery screen.
+        projectDiscovery: (context) => const AuthGuard(
+              child: ProjectDiscoveryScreen(),
             ),
       };
 }

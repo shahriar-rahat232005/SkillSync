@@ -1,0 +1,680 @@
+
+import 'package:flutter/material.dart';
+
+import '../../models/project.dart';
+import '../../services/api_service.dart';
+import '../../services/join_request_service.dart';
+import 'join_requests_screen.dart';
+import 'edit_project_screen.dart';
+
+class ProjectDetailsScreen extends StatefulWidget {
+  final Project project;
+
+  const ProjectDetailsScreen({
+    super.key,
+    required this.project,
+  });
+
+  @override
+  State<ProjectDetailsScreen> createState() =>
+      _ProjectDetailsScreenState();
+}
+
+class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
+  static const Color _primaryColor = Color(0xFF3157D5);
+  static const Color _textColor = Color(0xFF172033);
+  static const Color _mutedColor = Color(0xFF687386);
+
+  bool _isSubmitting = false;
+  bool _isOwner = false;
+  bool _isCheckingOwner = true;
+
+  late Project _project;
+
+  Project get project => _project;
+
+  @override
+  void initState() {
+    super.initState();
+    _project = widget.project;
+    _checkProjectOwner();
+  }
+
+  // Check whether the logged-in user owns this project.
+  Future<void> _checkProjectOwner() async {
+    try {
+      final currentUser = await ApiService.getCurrentUser();
+
+      if (!mounted) return;
+
+      setState(() {
+        _isOwner = currentUser['id'] == project.ownerId;
+        _isCheckingOwner = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _isOwner = false;
+        _isCheckingOwner = false;
+      });
+    }
+  }
+
+  String _formatCategory(String category) {
+    return category
+        .toLowerCase()
+        .split('_')
+        .map((word) => word[0].toUpperCase() + word.substring(1))
+        .join(' ');
+  }
+
+  String _formatDate(DateTime date) {
+    final localDate = date.toLocal();
+
+    return '${localDate.day.toString().padLeft(2, '0')}/'
+        '${localDate.month.toString().padLeft(2, '0')}/'
+        '${localDate.year}';
+  }
+
+  // Opens the join request dialog.
+  Future<void> _showJoinRequestDialog() async {
+    final message = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return const _JoinRequestDialog();
+      },
+    );
+
+    if (!mounted || message == null) return;
+
+    await _submitJoinRequest(message);
+  }
+
+  // Sends the join request to the backend.
+  Future<void> _submitJoinRequest(String message) async {
+    if (_isSubmitting) return;
+
+    setState(() {
+      _isSubmitting = true;
+    });
+
+    try {
+      await JoinRequestService.submitJoinRequest(
+        projectId: project.id,
+        message: message,
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Your join request has been submitted successfully!',
+          ),
+          backgroundColor: Colors.green,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
+  }
+
+  // Opens the Edit Project screen.
+  Future<void> _openEditProject() async {
+    final updatedProject = await Navigator.push<Project>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => EditProjectScreen(project: project),
+      ),
+    );
+
+    if (updatedProject != null && mounted) {
+      setState(() {
+        _project = updatedProject;
+      });
+    }
+  }
+
+  // Opens the Join Requests Management screen.
+  void _openJoinRequests() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => JoinRequestsScreen(
+          projectId: project.id,
+          projectTitle: project.title,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isOpen = project.status == 'OPEN';
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF7F8FC),
+      appBar: AppBar(
+        title: const Text(
+          'Project Details',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: _textColor,
+          ),
+        ),
+        backgroundColor: Colors.white,
+        elevation: 0,
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Project information card.
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: const Color(0xFFE9ECF2),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _formatCategory(project.category),
+                          style: const TextStyle(
+                            color: _primaryColor,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      _StatusBadge(
+                        status: project.status,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    project.title,
+                    style: const TextStyle(
+                      fontSize: 24,
+                      height: 1.3,
+                      fontWeight: FontWeight.bold,
+                      color: _textColor,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  const Text(
+                    'About this project',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                      color: _textColor,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    project.description,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.7,
+                      color: _mutedColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // Required skills.
+            _DetailsSection(
+              title: 'Required Skills',
+              icon: Icons.code_rounded,
+              child: project.requiredSkills.isEmpty
+                  ? const Text(
+                      'No specific skills listed.',
+                      style: TextStyle(
+                        color: _mutedColor,
+                        fontSize: 14,
+                      ),
+                    )
+                  : Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: project.requiredSkills.map((skill) {
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0F3FF),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Text(
+                            skill.skillName,
+                            style: const TextStyle(
+                              color: _primaryColor,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // Team information.
+            _DetailsSection(
+              title: 'Team Information',
+              icon: Icons.groups_outlined,
+              child: Column(
+                children: [
+                  _InfoRow(
+                    icon: Icons.people_outline,
+                    label: 'Maximum team size',
+                    value: '${project.teamSize} members',
+                  ),
+                  const SizedBox(height: 14),
+                  _InfoRow(
+                    icon: Icons.person_outline,
+                    label: 'Project owner',
+                    value: project.owner?.fullName ?? 'Project Owner',
+                  ),
+                  const SizedBox(height: 14),
+                  _InfoRow(
+                    icon: Icons.people_alt_outlined,
+                    label: 'Join requests',
+                    value: '${project.joinRequestCount}',
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // Additional information.
+            _DetailsSection(
+              title: 'Additional Information',
+              icon: Icons.info_outline,
+              child: Column(
+                children: [
+                  _InfoRow(
+                    icon: Icons.location_on_outlined,
+                    label: 'Location',
+                    value: project.location?.isNotEmpty == true
+                        ? project.location!
+                        : 'Not specified',
+                  ),
+                  const SizedBox(height: 14),
+                  _InfoRow(
+                    icon: Icons.calendar_today_outlined,
+                    label: 'Deadline',
+                    value: project.deadline != null
+                        ? _formatDate(project.deadline!)
+                        : 'Not specified',
+                  ),
+                  const SizedBox(height: 14),
+                  _InfoRow(
+                    icon: Icons.access_time,
+                    label: 'Created on',
+                    value: _formatDate(project.createdAt),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 24),
+
+            // Owner-only project management buttons.
+            if (_isOwner) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: OutlinedButton.icon(
+                  onPressed: _openEditProject,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text(
+                    'Edit Project',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _primaryColor,
+                    side: const BorderSide(
+                      color: _primaryColor,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton.icon(
+                  onPressed: _openJoinRequests,
+                  icon: const Icon(Icons.manage_accounts_outlined),
+                  label: const Text(
+                    'Manage Join Requests',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _primaryColor,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+
+            // Applicant-only Request to Join button.
+            if (!_isCheckingOwner && !_isOwner && isOpen) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton.icon(
+                  onPressed: !_isSubmitting
+                      ? _showJoinRequestDialog
+                      : null,
+                  icon: _isSubmitting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.group_add_outlined),
+                  label: Text(
+                    _isSubmitting
+                        ? 'Submitting Request...'
+                        : 'Request to Join',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _primaryColor,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: Colors.grey.shade300,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+
+            const SizedBox(height: 20),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// Join request dialog.
+class _JoinRequestDialog extends StatefulWidget {
+  const _JoinRequestDialog();
+
+  @override
+  State<_JoinRequestDialog> createState() =>
+      _JoinRequestDialogState();
+}
+
+class _JoinRequestDialogState extends State<_JoinRequestDialog> {
+  static const Color _primaryColor = Color(0xFF3157D5);
+  static const Color _mutedColor = Color(0xFF687386);
+
+  final TextEditingController _messageController =
+      TextEditingController();
+
+  @override
+  void dispose() {
+    _messageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text(
+        'Request to Join',
+        style: TextStyle(
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Introduce yourself and explain why you want '
+            'to join this project. This message is optional.',
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.5,
+              color: _mutedColor,
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _messageController,
+            maxLength: 1000,
+            maxLines: 4,
+            decoration: InputDecoration(
+              hintText: 'Write your message...',
+              alignLabelWithHint: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Navigator.pop(context);
+          },
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            Navigator.pop(
+              context,
+              _messageController.text,
+            );
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: _primaryColor,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('Submit Request'),
+        ),
+      ],
+    );
+  }
+}
+
+// Reusable details section.
+class _DetailsSection extends StatelessWidget {
+  final String title;
+  final IconData icon;
+  final Widget child;
+
+  const _DetailsSection({
+    required this.title,
+    required this.icon,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFFE9ECF2),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                icon,
+                color: const Color(0xFF3157D5),
+                size: 21,
+              ),
+              const SizedBox(width: 9),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF172033),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+// Reusable information row.
+class _InfoRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+
+  const _InfoRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          icon,
+          size: 19,
+          color: const Color(0xFF687386),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 13,
+              color: Color(0xFF687386),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF172033),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// Project status badge.
+class _StatusBadge extends StatelessWidget {
+  final String status;
+
+  const _StatusBadge({
+    required this.status,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isOpen = status == 'OPEN';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 11,
+        vertical: 6,
+      ),
+      decoration: BoxDecoration(
+        color: isOpen
+            ? const Color(0xFFEAF7EF)
+            : const Color(0xFFF1F1F1),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        status,
+        style: TextStyle(
+          color: isOpen
+              ? const Color(0xFF21864B)
+              : Colors.grey.shade700,
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+}
