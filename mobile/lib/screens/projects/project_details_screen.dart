@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/project.dart';
 import '../../services/api_service.dart';
+import '../../services/project_service.dart';
 import '../../services/join_request_service.dart';
 import 'join_requests_screen.dart';
 import 'edit_project_screen.dart';
@@ -26,6 +27,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
   static const Color _mutedColor = Color(0xFF687386);
 
   bool _isSubmitting = false;
+  bool _isDeleting = false;
   bool _isOwner = false;
   bool _isCheckingOwner = true;
 
@@ -164,6 +166,82 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
         ),
       ),
     );
+  }
+
+  // Confirms and deletes the project.
+  Future<void> _confirmDeleteProject() async {
+    if (_isDeleting) return;
+
+    final shouldDelete = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Delete Project?'),
+          content: const Text(
+            'Are you sure you want to delete this project? '
+            'This action cannot be undone.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, false);
+              },
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, true);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.red,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Delete'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (shouldDelete != true || !mounted) return;
+
+    setState(() {
+      _isDeleting = true;
+    });
+
+    try {
+      await ProjectService.deleteProject(project.id);
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Project deleted successfully!'),
+          backgroundColor: Colors.green,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isDeleting = false;
+        });
+      }
+    }
   }
 
   @override
@@ -357,6 +435,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
             // Owner-only project management buttons.
             if (_isOwner) ...[
+              // Edit Project button.
               SizedBox(
                 width: double.infinity,
                 height: 52,
@@ -384,6 +463,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
               const SizedBox(height: 12),
 
+              // Manage Join Requests button.
               SizedBox(
                 width: double.infinity,
                 height: 52,
@@ -400,6 +480,47 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _primaryColor,
                     foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              // Delete Project button.
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: OutlinedButton.icon(
+                  onPressed: _isDeleting
+                      ? null
+                      : _confirmDeleteProject,
+                  icon: _isDeleting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.red,
+                          ),
+                        )
+                      : const Icon(Icons.delete_outline),
+                  label: Text(
+                    _isDeleting
+                        ? 'Deleting Project...'
+                        : 'Delete Project',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.red,
+                    side: const BorderSide(
+                      color: Colors.red,
+                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13),
                     ),
