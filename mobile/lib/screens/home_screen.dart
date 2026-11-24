@@ -62,8 +62,18 @@ class HomeScreen extends StatelessWidget {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Account',
+  IconButton(
+    tooltip: 'Saved Projects',
+    onPressed: () {
+      Navigator.pushNamed(context, '/saved-projects');
+    },
+    icon: const Icon(
+      Icons.bookmark_outline_rounded,
+      color: _primaryColor,
+    ),
+  ),
+  IconButton(
+    tooltip: 'Account',
             onPressed: () {
               Navigator.pushNamed(context, '/auth-welcome');
             },

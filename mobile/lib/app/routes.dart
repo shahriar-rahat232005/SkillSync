@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import 'auth_guard.dart';
@@ -9,6 +8,7 @@ import '../screens/login_screen.dart';
 import '../screens/profile_screen.dart';
 import '../screens/register_screen.dart';
 import '../screens/projects/project_discovery_screen.dart';
+import '../screens/projects/saved_projects_screen.dart';
 
 class SkillSyncRoutes {
   SkillSyncRoutes._();
@@ -20,6 +20,7 @@ class SkillSyncRoutes {
   static const String authWelcome = '/auth-welcome';
   static const String profile = '/profile';
   static const String projectDiscovery = '/discover-projects';
+  static const String savedProjects = '/saved-projects';
 
   static Map<String, WidgetBuilder> get routes => {
         // Protected route: requires a valid JWT.
@@ -46,6 +47,11 @@ class SkillSyncRoutes {
         // Protected route: Project Discovery screen.
         projectDiscovery: (context) => const AuthGuard(
               child: ProjectDiscoveryScreen(),
+            ),
+
+        // Protected route: Saved Projects screen.
+        savedProjects: (context) => const AuthGuard(
+              child: SavedProjectsScreen(),
             ),
       };
 }

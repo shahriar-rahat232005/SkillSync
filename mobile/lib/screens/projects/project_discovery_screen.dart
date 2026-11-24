@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/project.dart';
 import '../../services/project_service.dart';
+import '../../services/bookmark_service.dart';
 import 'project_details_screen.dart';
 
 class ProjectDiscoveryScreen extends StatefulWidget {
@@ -25,6 +26,87 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
   String _selectedLocation = '';
 
   int _requestId = 0;
+  Set<String> _bookmarkedIds = {};
+  final Set<String> _updatingBookmarks = {};
+  bool _isLoadingBookmarks = true;
+  bool _bookmarkStatusError = false;
+  int _bookmarkRequestId = 0;
+
+  Future<void> _loadBookmarks() async {
+    final requestId = ++_bookmarkRequestId;
+    setState(() {
+      _isLoadingBookmarks = true;
+      _bookmarkStatusError = false;
+    });
+    try {
+      final projects = await BookmarkService.getBookmarkedProjects();
+      if (!mounted || requestId != _bookmarkRequestId) return;
+      setState(() {
+        _bookmarkedIds = projects.map((project) => project.id).toSet();
+      });
+    } catch (_) {
+      if (!mounted || requestId != _bookmarkRequestId) return;
+      setState(() => _bookmarkStatusError = true);
+    } finally {
+      if (mounted && requestId == _bookmarkRequestId) {
+        setState(() => _isLoadingBookmarks = false);
+      }
+    }
+  }
+
+  Future<void> _toggleBookmark(Project project) async {
+    if (_isLoadingBookmarks || _bookmarkStatusError ||
+        _updatingBookmarks.contains(project.id)) {
+      return;
+    }
+    final wasBookmarked = _bookmarkedIds.contains(project.id);
+    setState(() => _updatingBookmarks.add(project.id));
+    try {
+      if (wasBookmarked) {
+        await BookmarkService.removeBookmark(project.id);
+      } else {
+        await BookmarkService.bookmarkProject(project.id);
+      }
+      if (!mounted) return;
+      setState(() {
+        if (wasBookmarked) {
+          _bookmarkedIds.remove(project.id);
+        } else {
+          _bookmarkedIds.add(project.id);
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(wasBookmarked
+              ? 'Project removed from saved projects.'
+              : 'Project saved successfully!'),
+          backgroundColor: Colors.green,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _bookmarkStatusError = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _updatingBookmarks.remove(project.id));
+      }
+    }
+  }
+
+  Future<void> _refreshProjects() async {
+    await _loadProjects();
+    if (mounted && _updatingBookmarks.isEmpty) {
+      await _loadBookmarks();
+    }
+  }
 
   final List<Map<String, String>> _categories = [
     {'label': 'All', 'value': ''},
@@ -41,6 +123,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
   void initState() {
     super.initState();
     _loadProjects();
+    _loadBookmarks();
   }
 
   @override
@@ -397,7 +480,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: _loadProjects,
+      onRefresh: _refreshProjects,
       child: ListView.builder(
         keyboardDismissBehavior:
             ScrollViewKeyboardDismissBehavior.onDrag,
@@ -418,8 +501,9 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
     );
   }
 
-  void _openProjectDetails(Project project) {
-    Navigator.push(
+  Future<void> _openProjectDetails(Project project) async {
+    if (_updatingBookmarks.isNotEmpty) return;
+    final deleted = await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => ProjectDetailsScreen(
@@ -427,6 +511,11 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
         ),
       ),
     );
+    if (!mounted) return;
+    if (deleted == true) {
+      await _loadProjects();
+    }
+    if (mounted) await _loadBookmarks();
   }
 
   Widget _buildProjectCard(
@@ -484,6 +573,38 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                         ),
                       ),
                     ),
+                    const SizedBox(width: 4),
+                    if (_isLoadingBookmarks ||
+                        _updatingBookmarks.contains(project.id))
+                      Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: primaryColor,
+                          ),
+                        ),
+                      )
+                    else if (_bookmarkStatusError)
+                      IconButton(
+                        onPressed: _updatingBookmarks.isEmpty
+                            ? _loadBookmarks : null,
+                        tooltip: 'Retry bookmark status',
+                        icon: Icon(Icons.refresh, color: primaryColor),
+                      )
+                    else
+                      IconButton(
+                        onPressed: () => _toggleBookmark(project),
+                        tooltip: _bookmarkedIds.contains(project.id)
+                            ? 'Remove bookmark' : 'Save project',
+                        icon: Icon(
+                          _bookmarkedIds.contains(project.id)
+                              ? Icons.bookmark : Icons.bookmark_border,
+                          color: primaryColor,
+                        ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 10),

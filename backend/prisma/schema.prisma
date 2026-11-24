@@ -49,9 +49,9 @@ model User {
   isPhoneVerified Boolean  @default(false)
 
   // Password reset fields
-  passwordResetCodeHash String?   @db.VarChar(255)
+  passwordResetCodeHash  String?   @db.VarChar(255)
   passwordResetExpiresAt DateTime?
-  passwordResetAttempts  Int      @default(0)
+  passwordResetAttempts  Int       @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -60,6 +60,7 @@ model User {
   ownedProjects Project[]
   userSkills    UserSkill[]
   joinRequests  JoinRequest[]
+  bookmarks     Bookmark[]
 }
 
 model Project {
@@ -69,15 +70,16 @@ model Project {
   category    ProjectCategory
   status      ProjectStatus   @default(OPEN)
 
-  location    String?  @db.VarChar(191)
-  teamSize    Int      @default(2)
-  deadline    DateTime?
+  location String?   @db.VarChar(191)
+  teamSize Int       @default(2)
+  deadline DateTime?
 
   ownerId String
   owner   User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 
   requiredSkills ProjectSkill[]
   joinRequests   JoinRequest[]
+  bookmarks      Bookmark[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -111,9 +113,9 @@ model ProjectSkill {
 }
 
 model JoinRequest {
-  id        String            @id @default(cuid())
-  message   String?           @db.Text
-  status    JoinRequestStatus @default(PENDING)
+  id      String            @id @default(cuid())
+  message String?           @db.Text
+  status  JoinRequestStatus @default(PENDING)
 
   projectId String
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -126,4 +128,19 @@ model JoinRequest {
 
   @@unique([projectId, userId])
   @@index([userId, status])
+}
+
+// Saved projects.
+model Bookmark {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, projectId])
+  @@index([projectId])
 }

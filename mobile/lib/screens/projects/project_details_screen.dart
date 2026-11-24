@@ -1,9 +1,9 @@
-
 import 'package:flutter/material.dart';
 
 import '../../models/project.dart';
 import '../../services/api_service.dart';
 import '../../services/project_service.dart';
+import '../../services/bookmark_service.dart';
 import '../../services/join_request_service.dart';
 import 'join_requests_screen.dart';
 import 'edit_project_screen.dart';
@@ -30,6 +30,10 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
   bool _isDeleting = false;
   bool _isOwner = false;
   bool _isCheckingOwner = true;
+  bool _isBookmarked = false;
+  bool _isCheckingBookmark = true;
+  bool _isUpdatingBookmark = false;
+  bool _bookmarkStatusError = false;
 
   late Project _project;
 
@@ -40,6 +44,110 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
     super.initState();
     _project = widget.project;
     _checkProjectOwner();
+    _checkBookmarkStatus();
+  }
+
+  // Check whether the current project is bookmarked.
+  Future<void> _checkBookmarkStatus() async {
+    setState(() {
+      _isCheckingBookmark = true;
+      _bookmarkStatusError = false;
+    });
+
+    try {
+      final isBookmarked =
+          await BookmarkService.isProjectBookmarked(project.id);
+
+      if (!mounted) return;
+
+      setState(() {
+        _isBookmarked = isBookmarked;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _bookmarkStatusError = true;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isCheckingBookmark = false;
+        });
+      }
+    }
+  }
+
+  // Bookmark or remove the current project.
+  Future<void> _toggleBookmark() async {
+    if (_isUpdatingBookmark ||
+        _isCheckingBookmark ||
+        _isDeleting ||
+        _bookmarkStatusError) {
+      return;
+    }
+
+    setState(() {
+      _isUpdatingBookmark = true;
+    });
+
+    try {
+      final wasBookmarked = _isBookmarked;
+
+      if (wasBookmarked) {
+        await BookmarkService.removeBookmark(project.id);
+      } else {
+        await BookmarkService.bookmarkProject(project.id);
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _isBookmarked = !wasBookmarked;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _isBookmarked
+                ? 'Project saved successfully!'
+                : 'Project removed from saved projects.',
+          ),
+          backgroundColor: Colors.green,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+
+      await _checkBookmarkStatus();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isUpdatingBookmark = false;
+        });
+      }
+    }
   }
 
   // Check whether the logged-in user owns this project.
@@ -260,6 +368,46 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
         ),
         backgroundColor: Colors.white,
         elevation: 0,
+        actions: [
+          if (_isCheckingBookmark || _isUpdatingBookmark)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 18),
+              child: Center(
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: _primaryColor,
+                  ),
+                ),
+              ),
+            )
+          else if (_bookmarkStatusError)
+            IconButton(
+              onPressed: _isDeleting ? null : _checkBookmarkStatus,
+              tooltip: 'Retry bookmark status',
+              icon: const Icon(
+                Icons.refresh,
+                color: _primaryColor,
+              ),
+            )
+          else
+            IconButton(
+              onPressed: _isDeleting ? null : _toggleBookmark,
+              tooltip: _isBookmarked
+                  ? 'Remove bookmark'
+                  : 'Save project',
+              icon: Icon(
+                _isBookmarked
+                    ? Icons.bookmark
+                    : Icons.bookmark_border,
+                color: _primaryColor,
+                size: 27,
+              ),
+            ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
