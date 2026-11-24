@@ -21,6 +21,11 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
   String? _errorMessage;
   String? _selectedCategory;
 
+  String _selectedSkills = '';
+  String _selectedLocation = '';
+
+  int _requestId = 0;
+
   final List<Map<String, String>> _categories = [
     {'label': 'All', 'value': ''},
     {'label': 'Research', 'value': 'RESEARCH'},
@@ -45,31 +50,105 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
   }
 
   Future<void> _loadProjects() async {
+    final requestId = ++_requestId;
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
+    final skills = _selectedSkills
+        .split(',')
+        .map((skill) => skill.trim())
+        .where((skill) => skill.isNotEmpty)
+        .toList();
+
     try {
       final projects = await ProjectService.getProjects(
         category: _selectedCategory,
         search: _searchController.text.trim(),
+        skills: skills,
+        location: _selectedLocation,
       );
 
-      if (!mounted) return;
+      if (!mounted || requestId != _requestId) return;
 
       setState(() {
         _projects = projects;
         _isLoading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || requestId != _requestId) return;
 
       setState(() {
         _errorMessage = error.toString();
         _isLoading = false;
       });
     }
+  }
+
+  void _applySearch() {
+    FocusScope.of(context).unfocus();
+    _loadProjects();
+  }
+
+  void _clearFilters() {
+    FocusScope.of(context).unfocus();
+
+    _searchController.clear();
+
+    setState(() {
+      _selectedCategory = null;
+      _selectedSkills = '';
+      _selectedLocation = '';
+    });
+
+    _loadProjects();
+  }
+
+  Future<void> _openAdvancedFilters() async {
+    FocusScope.of(context).unfocus();
+
+    final result = await showModalBottomSheet<Map<String, String>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(24),
+        ),
+      ),
+      builder: (context) {
+        return _AdvancedFiltersSheet(
+          initialSkills: _selectedSkills,
+          initialLocation: _selectedLocation,
+        );
+      },
+    );
+
+    if (!mounted || result == null) return;
+
+    setState(() {
+      _selectedSkills = result['skills'] ?? '';
+      _selectedLocation = result['location'] ?? '';
+    });
+
+    _loadProjects();
+  }
+
+  int get _activeAdvancedFilterCount {
+    int count = 0;
+
+    if (_selectedSkills.isNotEmpty) {
+      count++;
+    }
+
+    if (_selectedLocation.isNotEmpty) {
+      count++;
+    }
+
+    return count;
   }
 
   String _formatCategory(String category) {
@@ -103,19 +182,23 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
       ),
       body: Column(
         children: [
+          // Fixed search and filter controls.
           Container(
             color: Colors.white,
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
+                // Search field.
                 TextField(
                   controller: _searchController,
-                  onSubmitted: (_) => _loadProjects(),
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _applySearch(),
                   decoration: InputDecoration(
                     hintText: 'Search projects...',
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: IconButton(
-                      onPressed: _loadProjects,
+                      onPressed: _applySearch,
                       icon: const Icon(Icons.arrow_forward),
                     ),
                     filled: true,
@@ -126,7 +209,10 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                     ),
                   ),
                 ),
+
                 const SizedBox(height: 14),
+
+                // Category filters.
                 SizedBox(
                   height: 40,
                   child: ListView.separated(
@@ -152,19 +238,67 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                           fontWeight: FontWeight.w600,
                         ),
                         onSelected: (_) {
+                          FocusScope.of(context).unfocus();
+
                           setState(() {
                             _selectedCategory =
                                 value.isEmpty ? null : value;
                           });
+
                           _loadProjects();
                         },
                       );
                     },
                   ),
                 ),
+
+                const SizedBox(height: 12),
+
+                // Advanced filter controls.
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _openAdvancedFilters,
+                        icon: const Icon(Icons.tune, size: 19),
+                        label: Text(
+                          _activeAdvancedFilterCount > 0
+                              ? 'Advanced Filters '
+                                  '($_activeAdvancedFilterCount)'
+                              : 'Advanced Filters',
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: primaryColor,
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                          ),
+                          side: const BorderSide(
+                            color: primaryColor,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    TextButton(
+                      onPressed: _clearFilters,
+                      child: const Text(
+                        'Clear Filters',
+                        style: TextStyle(
+                          color: mutedColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
+
+          // Project results.
           Expanded(
             child: _buildProjectContent(
               primaryColor,
@@ -190,7 +324,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
 
     if (_errorMessage != null) {
       return Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -227,39 +361,37 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
 
     if (_projects.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.folder_open_outlined,
-              size: 60,
-              color: Colors.grey.shade400,
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'No projects found',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.folder_open_outlined,
+                size: 60,
+                color: Colors.grey.shade400,
               ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Try another search or category.',
-              style: TextStyle(color: Colors.grey),
-            ),
-            const SizedBox(height: 16),
-            TextButton(
-              onPressed: () {
-                _searchController.clear();
-                setState(() {
-                  _selectedCategory = null;
-                });
-                _loadProjects();
-              },
-              child: const Text('Clear Filters'),
-            ),
-          ],
+              const SizedBox(height: 12),
+              const Text(
+                'No projects found',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Try another search or change your filters.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey),
+              ),
+              const SizedBox(height: 16),
+              TextButton(
+                onPressed: _clearFilters,
+                child: const Text('Clear Filters'),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -267,6 +399,9 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
     return RefreshIndicator(
       onRefresh: _loadProjects,
       child: ListView.builder(
+        keyboardDismissBehavior:
+            ScrollViewKeyboardDismissBehavior.onDrag,
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         itemCount: _projects.length,
         itemBuilder: (context, index) {
@@ -372,6 +507,8 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
+
+                // Required skills.
                 if (project.requiredSkills.isNotEmpty) ...[
                   Wrap(
                     spacing: 7,
@@ -399,8 +536,11 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                   ),
                   const SizedBox(height: 14),
                 ],
+
                 const Divider(height: 1),
                 const SizedBox(height: 12),
+
+                // Project owner and team size.
                 Row(
                   children: [
                     Icon(
@@ -434,6 +574,8 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                     ),
                   ],
                 ),
+
+                // Project location.
                 if (project.location != null &&
                     project.location!.isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -445,11 +587,14 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                         color: mutedColor,
                       ),
                       const SizedBox(width: 5),
-                      Text(
-                        project.location!,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: mutedColor,
+                      Expanded(
+                        child: Text(
+                          project.location!,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: mutedColor,
+                          ),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],
@@ -457,6 +602,232 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                 ],
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Advanced filters bottom sheet.
+class _AdvancedFiltersSheet extends StatefulWidget {
+  final String initialSkills;
+  final String initialLocation;
+
+  const _AdvancedFiltersSheet({
+    required this.initialSkills,
+    required this.initialLocation,
+  });
+
+  @override
+  State<_AdvancedFiltersSheet> createState() =>
+      _AdvancedFiltersSheetState();
+}
+
+class _AdvancedFiltersSheetState
+    extends State<_AdvancedFiltersSheet> {
+  late final TextEditingController _skillsController;
+  late final TextEditingController _locationController;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _skillsController = TextEditingController(
+      text: widget.initialSkills,
+    );
+
+    _locationController = TextEditingController(
+      text: widget.initialLocation,
+    );
+  }
+
+  @override
+  void dispose() {
+    _skillsController.dispose();
+    _locationController.dispose();
+    super.dispose();
+  }
+
+  void _applyFilters() {
+    FocusScope.of(context).unfocus();
+
+    Navigator.pop(context, {
+      'skills': _skillsController.text.trim(),
+      'location': _locationController.text.trim(),
+    });
+  }
+
+  void _clearAdvancedFilters() {
+    _skillsController.clear();
+    _locationController.clear();
+
+    _applyFilters();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const primaryColor = Color(0xFF3157D5);
+    const textColor = Color(0xFF172033);
+    const mutedColor = Color(0xFF687386);
+
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Bottom sheet handle.
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD5D9E2),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 14),
+
+              // Header.
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Advanced Filters',
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.bold,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 16),
+
+              // Required skills.
+              const Text(
+                'Required Skills',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: textColor,
+                ),
+              ),
+
+              const SizedBox(height: 8),
+
+              TextField(
+                controller: _skillsController,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(
+                  hintText: 'Flutter, Firebase, Python',
+                  prefixIcon: const Icon(Icons.code),
+                  filled: true,
+                  fillColor: const Color(0xFFF3F5F9),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 8),
+
+              const Text(
+                'Separate multiple skills with commas. '
+                'Projects matching any entered skill will appear.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: mutedColor,
+                  height: 1.5,
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
+              // Location.
+              const Text(
+                'Location',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: textColor,
+                ),
+              ),
+
+              const SizedBox(height: 8),
+
+              TextField(
+                controller: _locationController,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _applyFilters(),
+                decoration: InputDecoration(
+                  hintText: 'e.g. Chittagong',
+                  prefixIcon: const Icon(
+                    Icons.location_on_outlined,
+                  ),
+                  filled: true,
+                  fillColor: const Color(0xFFF3F5F9),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 24),
+
+              // Apply filters.
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _applyFilters,
+                  icon: const Icon(Icons.search),
+                  label: const Text('Apply Filters'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primaryColor,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 15,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 8),
+
+              // Clear advanced filters.
+              Center(
+                child: TextButton(
+                  onPressed: _clearAdvancedFilters,
+                  child: const Text(
+                    'Clear Advanced Filters',
+                    style: TextStyle(
+                      color: primaryColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

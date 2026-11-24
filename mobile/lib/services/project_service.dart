@@ -9,20 +9,32 @@ import 'api_service.dart';
 class ProjectService {
   static const String _baseUrl = 'http://10.0.2.2:3000/api';
 
-  // Discover projects with optional search and category filters.
+  // Discover projects with optional search, category,
+  // skills, and location filters.
   static Future<List<Project>> getProjects({
     int page = 1,
     int limit = 10,
     String? category,
     String? search,
+    List<String>? skills,
+    String? location,
   }) async {
+    final selectedSkills = skills
+        ?.map((skill) => skill.trim())
+        .where((skill) => skill.isNotEmpty)
+        .toList();
+
     final queryParameters = <String, String>{
       'page': page.toString(),
       'limit': limit.toString(),
       if (category != null && category.isNotEmpty)
         'category': category,
-      if (search != null && search.isNotEmpty)
-        'search': search,
+      if (search != null && search.trim().isNotEmpty)
+        'search': search.trim(),
+      if (selectedSkills != null && selectedSkills.isNotEmpty)
+        'skills': selectedSkills.join(','),
+      if (location != null && location.trim().isNotEmpty)
+        'location': location.trim(),
     };
 
     final uri = Uri.parse('$_baseUrl/projects')
@@ -52,7 +64,7 @@ class ProjectService {
         .toList();
   }
 
-    // Retrieve projects created by the logged-in user.
+  // Retrieve projects created by the logged-in user.
   static Future<List<Project>> getMyProjects({
     int page = 1,
     int limit = 10,

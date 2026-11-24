@@ -105,6 +105,21 @@ router.get("/", async (req, res) => {
         ? req.query.search.trim()
         : undefined;
 
+    // Get location filter.
+    const location =
+      typeof req.query.location === "string"
+        ? req.query.location.trim()
+        : undefined;
+
+    // Get selected skills.
+    const skills =
+      typeof req.query.skills === "string"
+        ? req.query.skills
+            .split(",")
+            .map((skill) => skill.trim())
+            .filter(Boolean)
+        : [];
+
     if (
       category &&
       !Object.values(ProjectCategory).includes(
@@ -118,29 +133,54 @@ router.get("/", async (req, res) => {
       return;
     }
 
+    // Build project filters.
+    const where = {
+      status: ProjectStatus.OPEN,
+
+      ...(category
+        ? { category: category as ProjectCategory }
+        : {}),
+
+      ...(search
+        ? {
+            OR: [
+              {
+                title: {
+                  contains: search,
+                },
+              },
+              {
+                description: {
+                  contains: search,
+                },
+              },
+            ],
+          }
+        : {}),
+
+      ...(location
+        ? {
+            location: {
+              contains: location,
+            },
+          }
+        : {}),
+
+      ...(skills.length > 0
+        ? {
+            requiredSkills: {
+              some: {
+                skillName: {
+                  in: skills,
+                },
+              },
+            },
+          }
+        : {}),
+    };
+
     const projects = await prisma.project.findMany({
-      where: {
-        status: ProjectStatus.OPEN,
-        ...(category
-          ? { category: category as ProjectCategory }
-          : {}),
-        ...(search
-          ? {
-              OR: [
-                {
-                  title: {
-                    contains: search,
-                  },
-                },
-                {
-                  description: {
-                    contains: search,
-                  },
-                },
-              ],
-            }
-          : {}),
-      },
+      where,
       include: {
         owner: {
           select: {
@@ -164,20 +204,7 @@ router.get("/", async (req, res) => {
     });
 
     const totalProjects = await prisma.project.count({
-      where: {
-        status: ProjectStatus.OPEN,
-        ...(category
-          ? { category: category as ProjectCategory }
-          : {}),
-        ...(search
-          ? {
-              OR: [
-                { title: { contains: search } },
-                { description: { contains: search } },
-              ],
-            }
-          : {}),
-      },
+      where,
     });
 
     res.status(200).json({
@@ -202,7 +229,6 @@ router.get("/", async (req, res) => {
     });
   }
 });
-
 
 // Get projects created by the logged-in user.
 router.get(
@@ -272,8 +298,6 @@ router.get(
     }
   },
 );
-
-
 
 // Get project details.
 router.get("/:id", async (req, res) => {
@@ -457,6 +481,5 @@ router.delete("/:id", authenticate, async (req: AuthenticatedRequest, res) => {
     });
   }
 });
-
 
 export default router;
