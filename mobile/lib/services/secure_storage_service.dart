@@ -1,20 +1,19 @@
-
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'socket_service.dart';
 
 class SecureStorageService {
   SecureStorageService._();
 
-  static const FlutterSecureStorage _storage =
-      FlutterSecureStorage();
+  static const FlutterSecureStorage _storage = FlutterSecureStorage();
 
   static const String _tokenKey = 'auth_token';
 
   // Save JWT token securely.
   static Future<void> saveToken(String token) async {
-    await _storage.write(
-      key: _tokenKey,
-      value: token,
-    );
+    SocketService.disconnectAll();
+
+    await _storage.write(key: _tokenKey, value: token);
   }
 
   // Retrieve the saved JWT token.
@@ -22,8 +21,10 @@ class SecureStorageService {
     return await _storage.read(key: _tokenKey);
   }
 
-  // Delete JWT token during logout.
+  // Disconnect sockets and delete JWT during logout.
   static Future<void> deleteToken() async {
+    SocketService.disconnectAll();
+
     await _storage.delete(key: _tokenKey);
   }
 

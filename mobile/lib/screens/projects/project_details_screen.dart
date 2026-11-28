@@ -1,7 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../models/project.dart';
+import '../../models/like.dart';
+import '../../services/like_service.dart';
+import '../../services/comment_service.dart';
+import '../../widgets/comments/project_comments_sheet.dart';
 import '../../services/api_service.dart';
+import '../../services/socket_service.dart';
+import '../../services/secure_storage_service.dart';
 import '../../services/project_service.dart';
 import '../../services/bookmark_service.dart';
 import '../../services/join_request_service.dart';
@@ -11,14 +19,10 @@ import 'edit_project_screen.dart';
 class ProjectDetailsScreen extends StatefulWidget {
   final Project project;
 
-  const ProjectDetailsScreen({
-    super.key,
-    required this.project,
-  });
+  const ProjectDetailsScreen({super.key, required this.project});
 
   @override
-  State<ProjectDetailsScreen> createState() =>
-      _ProjectDetailsScreenState();
+  State<ProjectDetailsScreen> createState() => _ProjectDetailsScreenState();
 }
 
 class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
@@ -34,6 +38,19 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
   bool _isCheckingBookmark = true;
   bool _isUpdatingBookmark = false;
   bool _bookmarkStatusError = false;
+  LikeStatus? _likeStatus;
+  bool _isCheckingLike = true;
+  bool _isUpdatingLike = false;
+  bool _likeStatusError = false;
+  int? _commentCount;
+  bool _isCheckingComments = true;
+  bool _commentCountError = false;
+  bool _isCommentsSheetOpen = false;
+
+  late final SocketService _socketService;
+  Timer? _refreshTimer;
+  bool _pendingLikes = false;
+  bool _pendingComments = false;
 
   late Project _project;
 
@@ -45,6 +62,289 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
     _project = widget.project;
     _checkProjectOwner();
     _checkBookmarkStatus();
+    _checkLikeStatus();
+    _checkCommentCount();
+    _socketService = SocketService(
+      getToken: SecureStorageService.getToken,
+      onChanged: _onProjectChanged,
+    );
+    unawaited(_socketService.setProjects([project.id]));
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    _socketService.dispose();
+    super.dispose();
+  }
+
+  void _onProjectChanged(String id, bool likes, bool comments) {
+    if (!mounted || id != project.id || _isDeleting) return;
+    _pendingLikes = _pendingLikes || likes;
+    _pendingComments = _pendingComments || comments;
+    _scheduleRefresh();
+  }
+
+  void _scheduleRefresh() {
+    if (!mounted || _isDeleting || (!_pendingLikes && !_pendingComments)) {
+      return;
+    }
+    if (_refreshTimer?.isActive ?? false) return;
+    _refreshTimer = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted || _isDeleting) return;
+      if (_pendingLikes && !_isCheckingLike && !_isUpdatingLike) {
+        _pendingLikes = false;
+        unawaited(_checkLikeStatus());
+      }
+      if (_pendingComments && !_isCheckingComments && !_isCommentsSheetOpen) {
+        _pendingComments = false;
+        unawaited(_checkCommentCount());
+      }
+    });
+  }
+
+  // Retrieve the current Like status and total Likes.
+  Future<void> _checkLikeStatus() async {
+    setState(() {
+      _isCheckingLike = true;
+      _likeStatusError = false;
+    });
+
+    try {
+      final status = await LikeService.getLikeStatus(project.id);
+
+      if (!mounted) return;
+
+      setState(() {
+        _likeStatus = status;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _likeStatusError = true;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isCheckingLike = false;
+        });
+        _scheduleRefresh();
+      }
+    }
+  }
+
+  // Like or unlike the current project.
+  Future<void> _toggleLike() async {
+    if (_isCheckingLike ||
+        _isUpdatingLike ||
+        _isDeleting ||
+        _likeStatusError ||
+        _likeStatus == null) {
+      return;
+    }
+
+    setState(() {
+      _isUpdatingLike = true;
+    });
+
+    try {
+      final status = _likeStatus!.isLiked
+          ? await LikeService.unlikeProject(project.id)
+          : await LikeService.likeProject(project.id);
+
+      if (!mounted) return;
+
+      setState(() {
+        _likeStatus = status;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+
+      await _checkLikeStatus();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isUpdatingLike = false;
+        });
+        _scheduleRefresh();
+      }
+    }
+  }
+
+  // Build the Like button and total Like count.
+  Widget _buildLikeButton() {
+    if (_isCheckingLike) {
+      return const Row(
+        children: [
+          SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: _primaryColor,
+            ),
+          ),
+          SizedBox(width: 10),
+          Text(
+            'Loading...',
+            style: TextStyle(color: _mutedColor, fontSize: 13),
+          ),
+        ],
+      );
+    }
+
+    if (_likeStatusError || _likeStatus == null) {
+      return TextButton.icon(
+        onPressed: _isDeleting || _isUpdatingLike ? null : _checkLikeStatus,
+        icon: const Icon(Icons.refresh),
+        label: const Text('Retry likes'),
+      );
+    }
+
+    final isLiked = _likeStatus!.isLiked;
+    final totalLikes = _likeStatus!.totalLikes;
+    final color = isLiked ? Colors.redAccent : _mutedColor;
+
+    return OutlinedButton.icon(
+      onPressed: _isUpdatingLike || _isDeleting ? null : _toggleLike,
+      icon: _isUpdatingLike
+          ? SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2, color: color),
+            )
+          : Icon(isLiked ? Icons.favorite : Icons.favorite_border, size: 22),
+      label: Text(
+        '$totalLikes ${totalLikes == 1 ? 'Like' : 'Likes'}',
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: color,
+        backgroundColor: isLiked
+            ? const Color(0xFFFFF0F2)
+            : const Color(0xFFF7F8FC),
+        side: const BorderSide(color: Color(0xFFE9ECF2)),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    );
+  }
+
+  // Retrieve the total number of comments without loading the full list.
+  Future<void> _checkCommentCount() async {
+    if (!mounted) return;
+    setState(() {
+      _isCheckingComments = true;
+      _commentCountError = false;
+    });
+
+    try {
+      final result = await CommentService.getComments(
+        projectId: project.id,
+        limit: 1,
+      );
+      if (!mounted) return;
+      setState(() {
+        _commentCount = result.totalComments;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _commentCountError = true;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isCheckingComments = false;
+        });
+        _scheduleRefresh();
+      }
+    }
+  }
+
+  // Open the reusable comments sheet and synchronize the count.
+  Future<void> _openComments() async {
+    if (_isDeleting || _isCommentsSheetOpen || _isCheckingComments) {
+      return;
+    }
+
+    setState(() => _isCommentsSheetOpen = true);
+    try {
+      await ProjectCommentsSheet.show(
+        context,
+        projectId: project.id,
+        onCountChanged: (count) {
+          if (!mounted) return;
+          setState(() {
+            _commentCount = count;
+            _commentCountError = false;
+          });
+        },
+      );
+    } finally {
+      if (mounted) {
+        await _checkCommentCount();
+        if (mounted) {
+          setState(() => _isCommentsSheetOpen = false);
+          _scheduleRefresh();
+        }
+      }
+    }
+  }
+
+  Widget _buildCommentButton() {
+    final count = _commentCount;
+    final label = _isCheckingComments
+        ? 'Loading...'
+        : _commentCountError || count == null
+        ? 'Comments'
+        : '$count ${count == 1 ? 'Comment' : 'Comments'}';
+
+    return OutlinedButton.icon(
+      onPressed: _isDeleting || _isCommentsSheetOpen || _isCheckingComments
+          ? null
+          : _openComments,
+      icon: _isCheckingComments
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: _primaryColor,
+              ),
+            )
+          : const Icon(Icons.chat_bubble_outline, size: 20),
+      label: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: _mutedColor,
+        backgroundColor: const Color(0xFFF7F8FC),
+        side: const BorderSide(color: Color(0xFFE9ECF2)),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    );
   }
 
   // Check whether the current project is bookmarked.
@@ -55,8 +355,9 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
     });
 
     try {
-      final isBookmarked =
-          await BookmarkService.isProjectBookmarked(project.id);
+      final isBookmarked = await BookmarkService.isProjectBookmarked(
+        project.id,
+      );
 
       if (!mounted) return;
 
@@ -72,9 +373,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            error.toString().replaceFirst('Exception: ', ''),
-          ),
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
           backgroundColor: Colors.redAccent,
           behavior: SnackBarBehavior.floating,
         ),
@@ -132,9 +431,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            error.toString().replaceFirst('Exception: ', ''),
-          ),
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
           backgroundColor: Colors.redAccent,
           behavior: SnackBarBehavior.floating,
         ),
@@ -219,9 +516,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            'Your join request has been submitted successfully!',
-          ),
+          content: Text('Your join request has been submitted successfully!'),
           backgroundColor: Colors.green,
           behavior: SnackBarBehavior.floating,
         ),
@@ -231,9 +526,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            error.toString().replaceFirst('Exception: ', ''),
-          ),
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
           backgroundColor: Colors.redAccent,
           behavior: SnackBarBehavior.floating,
         ),
@@ -336,9 +629,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            error.toString().replaceFirst('Exception: ', ''),
-          ),
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
           backgroundColor: Colors.redAccent,
           behavior: SnackBarBehavior.floating,
         ),
@@ -348,6 +639,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
         setState(() {
           _isDeleting = false;
         });
+        _scheduleRefresh();
       }
     }
   }
@@ -361,10 +653,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
       appBar: AppBar(
         title: const Text(
           'Project Details',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: _textColor,
-          ),
+          style: TextStyle(fontWeight: FontWeight.bold, color: _textColor),
         ),
         backgroundColor: Colors.white,
         elevation: 0,
@@ -387,21 +676,14 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
             IconButton(
               onPressed: _isDeleting ? null : _checkBookmarkStatus,
               tooltip: 'Retry bookmark status',
-              icon: const Icon(
-                Icons.refresh,
-                color: _primaryColor,
-              ),
+              icon: const Icon(Icons.refresh, color: _primaryColor),
             )
           else
             IconButton(
               onPressed: _isDeleting ? null : _toggleBookmark,
-              tooltip: _isBookmarked
-                  ? 'Remove bookmark'
-                  : 'Save project',
+              tooltip: _isBookmarked ? 'Remove bookmark' : 'Save project',
               icon: Icon(
-                _isBookmarked
-                    ? Icons.bookmark
-                    : Icons.bookmark_border,
+                _isBookmarked ? Icons.bookmark : Icons.bookmark_border,
                 color: _primaryColor,
                 size: 27,
               ),
@@ -421,9 +703,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: const Color(0xFFE9ECF2),
-                ),
+                border: Border.all(color: const Color(0xFFE9ECF2)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -440,9 +720,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                           ),
                         ),
                       ),
-                      _StatusBadge(
-                        status: project.status,
-                      ),
+                      _StatusBadge(status: project.status),
                     ],
                   ),
                   const SizedBox(height: 16),
@@ -473,6 +751,17 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                       color: _mutedColor,
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  const Divider(color: Color(0xFFE9ECF2)),
+                  const SizedBox(height: 8),
+                  // Project Like and Comment buttons.
+                  Row(
+                    children: [
+                      Expanded(child: _buildLikeButton()),
+                      const SizedBox(width: 8),
+                      Expanded(child: _buildCommentButton()),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -486,10 +775,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
               child: project.requiredSkills.isEmpty
                   ? const Text(
                       'No specific skills listed.',
-                      style: TextStyle(
-                        color: _mutedColor,
-                        fontSize: 14,
-                      ),
+                      style: TextStyle(color: _mutedColor, fontSize: 14),
                     )
                   : Wrap(
                       spacing: 8,
@@ -592,16 +878,11 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                   icon: const Icon(Icons.edit_outlined),
                   label: const Text(
                     'Edit Project',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: _primaryColor,
-                    side: const BorderSide(
-                      color: _primaryColor,
-                    ),
+                    side: const BorderSide(color: _primaryColor),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13),
                     ),
@@ -620,10 +901,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                   icon: const Icon(Icons.manage_accounts_outlined),
                   label: const Text(
                     'Manage Join Requests',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _primaryColor,
@@ -642,9 +920,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                 width: double.infinity,
                 height: 52,
                 child: OutlinedButton.icon(
-                  onPressed: _isDeleting
-                      ? null
-                      : _confirmDeleteProject,
+                  onPressed: _isDeleting ? null : _confirmDeleteProject,
                   icon: _isDeleting
                       ? const SizedBox(
                           width: 20,
@@ -656,9 +932,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                         )
                       : const Icon(Icons.delete_outline),
                   label: Text(
-                    _isDeleting
-                        ? 'Deleting Project...'
-                        : 'Delete Project',
+                    _isDeleting ? 'Deleting Project...' : 'Delete Project',
                     style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
@@ -666,9 +940,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                   ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.red,
-                    side: const BorderSide(
-                      color: Colors.red,
-                    ),
+                    side: const BorderSide(color: Colors.red),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13),
                     ),
@@ -683,9 +955,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton.icon(
-                  onPressed: !_isSubmitting
-                      ? _showJoinRequestDialog
-                      : null,
+                  onPressed: !_isSubmitting ? _showJoinRequestDialog : null,
                   icon: _isSubmitting
                       ? const SizedBox(
                           width: 20,
@@ -697,9 +967,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                         )
                       : const Icon(Icons.group_add_outlined),
                   label: Text(
-                    _isSubmitting
-                        ? 'Submitting Request...'
-                        : 'Request to Join',
+                    _isSubmitting ? 'Submitting Request...' : 'Request to Join',
                     style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
@@ -730,16 +998,14 @@ class _JoinRequestDialog extends StatefulWidget {
   const _JoinRequestDialog();
 
   @override
-  State<_JoinRequestDialog> createState() =>
-      _JoinRequestDialogState();
+  State<_JoinRequestDialog> createState() => _JoinRequestDialogState();
 }
 
 class _JoinRequestDialogState extends State<_JoinRequestDialog> {
   static const Color _primaryColor = Color(0xFF3157D5);
   static const Color _mutedColor = Color(0xFF687386);
 
-  final TextEditingController _messageController =
-      TextEditingController();
+  final TextEditingController _messageController = TextEditingController();
 
   @override
   void dispose() {
@@ -752,9 +1018,7 @@ class _JoinRequestDialogState extends State<_JoinRequestDialog> {
     return AlertDialog(
       title: const Text(
         'Request to Join',
-        style: TextStyle(
-          fontWeight: FontWeight.bold,
-        ),
+        style: TextStyle(fontWeight: FontWeight.bold),
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -763,11 +1027,7 @@ class _JoinRequestDialogState extends State<_JoinRequestDialog> {
           const Text(
             'Introduce yourself and explain why you want '
             'to join this project. This message is optional.',
-            style: TextStyle(
-              fontSize: 13,
-              height: 1.5,
-              color: _mutedColor,
-            ),
+            style: TextStyle(fontSize: 13, height: 1.5, color: _mutedColor),
           ),
           const SizedBox(height: 16),
           TextField(
@@ -793,10 +1053,7 @@ class _JoinRequestDialogState extends State<_JoinRequestDialog> {
         ),
         ElevatedButton(
           onPressed: () {
-            Navigator.pop(
-              context,
-              _messageController.text,
-            );
+            Navigator.pop(context, _messageController.text);
           },
           style: ElevatedButton.styleFrom(
             backgroundColor: _primaryColor,
@@ -829,20 +1086,14 @@ class _DetailsSection extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: const Color(0xFFE9ECF2),
-        ),
+        border: Border.all(color: const Color(0xFFE9ECF2)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(
-                icon,
-                color: const Color(0xFF3157D5),
-                size: 21,
-              ),
+              Icon(icon, color: const Color(0xFF3157D5), size: 21),
               const SizedBox(width: 9),
               Text(
                 title,
@@ -879,19 +1130,12 @@ class _InfoRow extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(
-          icon,
-          size: 19,
-          color: const Color(0xFF687386),
-        ),
+        Icon(icon, size: 19, color: const Color(0xFF687386)),
         const SizedBox(width: 10),
         Expanded(
           child: Text(
             label,
-            style: const TextStyle(
-              fontSize: 13,
-              color: Color(0xFF687386),
-            ),
+            style: const TextStyle(fontSize: 13, color: Color(0xFF687386)),
           ),
         ),
         const SizedBox(width: 12),
@@ -915,31 +1159,22 @@ class _InfoRow extends StatelessWidget {
 class _StatusBadge extends StatelessWidget {
   final String status;
 
-  const _StatusBadge({
-    required this.status,
-  });
+  const _StatusBadge({required this.status});
 
   @override
   Widget build(BuildContext context) {
     final bool isOpen = status == 'OPEN';
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 11,
-        vertical: 6,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       decoration: BoxDecoration(
-        color: isOpen
-            ? const Color(0xFFEAF7EF)
-            : const Color(0xFFF1F1F1),
+        color: isOpen ? const Color(0xFFEAF7EF) : const Color(0xFFF1F1F1),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
         status,
         style: TextStyle(
-          color: isOpen
-              ? const Color(0xFF21864B)
-              : Colors.grey.shade700,
+          color: isOpen ? const Color(0xFF21864B) : Colors.grey.shade700,
           fontSize: 11,
           fontWeight: FontWeight.bold,
         ),

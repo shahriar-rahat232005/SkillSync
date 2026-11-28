@@ -1,7 +1,14 @@
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../../models/project.dart';
+import '../../models/like.dart';
+import '../../services/like_service.dart';
+import '../../services/socket_service.dart';
+import '../../services/secure_storage_service.dart';
+import '../../services/comment_service.dart';
+import '../../widgets/comments/project_comments_sheet.dart';
 import '../../services/project_service.dart';
 import '../../services/bookmark_service.dart';
 import 'project_details_screen.dart';
@@ -10,8 +17,7 @@ class ProjectDiscoveryScreen extends StatefulWidget {
   const ProjectDiscoveryScreen({super.key});
 
   @override
-  State<ProjectDiscoveryScreen> createState() =>
-      _ProjectDiscoveryScreenState();
+  State<ProjectDiscoveryScreen> createState() => _ProjectDiscoveryScreenState();
 }
 
 class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
@@ -31,6 +37,274 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
   bool _isLoadingBookmarks = true;
   bool _bookmarkStatusError = false;
   int _bookmarkRequestId = 0;
+
+  final Map<String, LikeStatus> _likeStatuses = {};
+  final Set<String> _loadingLikes = {};
+  final Set<String> _updatingLikes = {};
+  final Set<String> _likeErrors = {};
+
+  final Map<String, int> _commentCounts = {};
+  final Map<String, int> _commentRequests = {};
+  final Set<String> _loadingComments = {};
+  final Set<String> _commentErrors = {};
+  bool _commentsSheetOpen = false;
+
+  late final SocketService _socketService;
+  final Set<String> _pendingLikes = {};
+  final Set<String> _pendingComments = {};
+  Timer? _refreshTimer;
+
+  void _onSocketChanged(String id, bool likes, bool comments) {
+    if (!mounted || !_projects.any((project) => project.id == id)) return;
+    if (likes) _pendingLikes.add(id);
+    if (comments) _pendingComments.add(id);
+    _scheduleSocketRefresh();
+  }
+
+  void _scheduleSocketRefresh() {
+    if (!mounted || _refreshTimer != null) return;
+    _refreshTimer = Timer(const Duration(milliseconds: 250), () {
+      _refreshTimer = null;
+      if (!mounted) return;
+      final visible = _projects.map((project) => project.id).toSet();
+      _pendingLikes.retainAll(visible);
+      _pendingComments.retainAll(visible);
+      final likes = _pendingLikes
+          .where(
+            (id) => !_loadingLikes.contains(id) && !_updatingLikes.contains(id),
+          )
+          .toList();
+      final comments = _pendingComments
+          .where((id) => !_loadingComments.contains(id))
+          .toList();
+      _pendingLikes.removeAll(likes);
+      _pendingComments.removeAll(comments);
+      for (final id in likes) {
+        unawaited(_loadLikeStatus(id));
+      }
+      for (final id in comments) {
+        unawaited(_loadCommentCount(id));
+      }
+      if (_pendingLikes.isNotEmpty || _pendingComments.isNotEmpty) {
+        _scheduleSocketRefresh();
+      }
+    });
+  }
+
+  Future<void> _loadCommentCount(String id) async {
+    if (!mounted) return;
+    final request = (_commentRequests[id] ?? 0) + 1;
+    _commentRequests[id] = request;
+    setState(() {
+      _loadingComments.add(id);
+      _commentErrors.remove(id);
+    });
+    try {
+      final result = await CommentService.getComments(projectId: id, limit: 1);
+      if (!mounted || _commentRequests[id] != request) return;
+      setState(() => _commentCounts[id] = result.totalComments);
+    } catch (_) {
+      if (!mounted || _commentRequests[id] != request) return;
+      setState(() => _commentErrors.add(id));
+    } finally {
+      if (mounted && _commentRequests[id] == request) {
+        setState(() => _loadingComments.remove(id));
+      }
+    }
+  }
+
+  Future<void> _loadProjectComments(
+    List<Project> projects,
+    int requestId,
+  ) async {
+    for (var i = 0; i < projects.length; i += 4) {
+      if (!mounted || requestId != _requestId) return;
+      await Future.wait(
+        projects
+            .skip(i)
+            .take(4)
+            .map((project) => _loadCommentCount(project.id)),
+      );
+    }
+  }
+
+  Future<void> _openComments(Project project) async {
+    if (!mounted || _commentsSheetOpen) return;
+    final id = project.id;
+    FocusScope.of(context).unfocus();
+    setState(() => _commentsSheetOpen = true);
+    try {
+      await ProjectCommentsSheet.show(
+        context,
+        projectId: id,
+        onCountChanged: (count) {
+          if (!mounted) return;
+          setState(() {
+            _commentRequests[id] = (_commentRequests[id] ?? 0) + 1;
+            _commentCounts[id] = count;
+            _loadingComments.remove(id);
+            _commentErrors.remove(id);
+          });
+          _onSocketChanged(id, false, true);
+        },
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _commentsSheetOpen = false);
+        await _loadCommentCount(id);
+      }
+    }
+  }
+
+  Widget _buildCommentButton(Project project) {
+    final id = project.id;
+    final count = _commentCounts[id];
+    final loading = _loadingComments.contains(id);
+    final failed = _commentErrors.contains(id);
+    return OutlinedButton.icon(
+      onPressed: _commentsSheetOpen ? null : () => _openComments(project),
+      icon: loading
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.chat_bubble_outline, size: 20),
+      label: Text(
+        failed || count == null
+            ? 'Comments'
+            : '$count ${count == 1 ? 'Comment' : 'Comments'}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: const Color(0xFF687386),
+        backgroundColor: const Color(0xFFF7F8FC),
+        side: const BorderSide(color: Color(0xFFE9ECF2)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+      ),
+    );
+  }
+
+  Future<void> _loadLikeStatus(String projectId) async {
+    if (!mounted ||
+        _loadingLikes.contains(projectId) ||
+        _updatingLikes.contains(projectId)) {
+      return;
+    }
+    setState(() {
+      _loadingLikes.add(projectId);
+      _likeErrors.remove(projectId);
+    });
+    try {
+      final status = await LikeService.getLikeStatus(projectId);
+      if (!mounted) return;
+      setState(() => _likeStatuses[projectId] = status);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _likeErrors.add(projectId));
+    } finally {
+      if (mounted) setState(() => _loadingLikes.remove(projectId));
+    }
+  }
+
+  Future<void> _loadProjectLikes(List<Project> projects) async {
+    // Limit concurrent requests to four at a time.
+    for (var i = 0; i < projects.length; i += 4) {
+      if (!mounted) return;
+      await Future.wait(
+        projects.skip(i).take(4).map((project) => _loadLikeStatus(project.id)),
+      );
+    }
+  }
+
+  Future<void> _toggleLike(Project project) async {
+    final id = project.id;
+    final status = _likeStatuses[id];
+    if (status == null ||
+        _loadingLikes.contains(id) ||
+        _updatingLikes.contains(id) ||
+        _likeErrors.contains(id)) {
+      return;
+    }
+    setState(() => _updatingLikes.add(id));
+    try {
+      final updated = status.isLiked
+          ? await LikeService.unlikeProject(id)
+          : await LikeService.likeProject(id);
+      if (!mounted) return;
+      setState(() => _likeStatuses[id] = updated);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _likeErrors.add(id));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _updatingLikes.remove(id));
+    }
+  }
+
+  Widget _buildLikeButton(Project project) {
+    final id = project.id;
+    final status = _likeStatuses[id];
+    final loading = _loadingLikes.contains(id) || _updatingLikes.contains(id);
+    final failed = _likeErrors.contains(id);
+    final liked = status?.isLiked ?? false;
+    final color = liked ? Colors.redAccent : const Color(0xFF687386);
+    final count = status?.totalLikes;
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: loading
+            ? null
+            : failed
+            ? () => _loadLikeStatus(id)
+            : status == null
+            ? null
+            : () => _toggleLike(project),
+        icon: loading || (status == null && !failed)
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(
+                failed
+                    ? Icons.refresh
+                    : liked
+                    ? Icons.favorite
+                    : Icons.favorite_border,
+                color: color,
+              ),
+        label: Text(
+          failed
+              ? 'Retry likes'
+              : count == null
+              ? 'Likes...'
+              : '$count ${count == 1 ? 'Like' : 'Likes'}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: color,
+          backgroundColor: liked
+              ? const Color(0xFFFFF0F2)
+              : const Color(0xFFF7F8FC),
+          side: const BorderSide(color: Color(0xFFE9ECF2)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        ),
+      ),
+    );
+  }
 
   Future<void> _loadBookmarks() async {
     final requestId = ++_bookmarkRequestId;
@@ -55,7 +329,8 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
   }
 
   Future<void> _toggleBookmark(Project project) async {
-    if (_isLoadingBookmarks || _bookmarkStatusError ||
+    if (_isLoadingBookmarks ||
+        _bookmarkStatusError ||
         _updatingBookmarks.contains(project.id)) {
       return;
     }
@@ -77,9 +352,11 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(wasBookmarked
-              ? 'Project removed from saved projects.'
-              : 'Project saved successfully!'),
+          content: Text(
+            wasBookmarked
+                ? 'Project removed from saved projects.'
+                : 'Project saved successfully!',
+          ),
           backgroundColor: Colors.green,
           behavior: SnackBarBehavior.floating,
         ),
@@ -122,12 +399,18 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
   @override
   void initState() {
     super.initState();
+    _socketService = SocketService(
+      getToken: SecureStorageService.getToken,
+      onChanged: _onSocketChanged,
+    );
     _loadProjects();
     _loadBookmarks();
   }
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
+    _socketService.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -160,13 +443,22 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
         _projects = projects;
         _isLoading = false;
       });
+      unawaited(
+        _socketService.setProjects(projects.map((project) => project.id)),
+      );
+      await Future.wait([
+        _loadProjectLikes(projects),
+        _loadProjectComments(projects, requestId),
+      ]);
     } catch (error) {
       if (!mounted || requestId != _requestId) return;
 
       setState(() {
         _errorMessage = error.toString();
         _isLoading = false;
+        _projects = [];
       });
+      unawaited(_socketService.setProjects(const <String>[]));
     }
   }
 
@@ -198,9 +490,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
       useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(24),
-        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (context) {
         return _AdvancedFiltersSheet(
@@ -238,8 +528,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
     return category
         .toLowerCase()
         .split('_')
-        .map((word) =>
-            word[0].toUpperCase() + word.substring(1))
+        .map((word) => word[0].toUpperCase() + word.substring(1))
         .join(' ');
   }
 
@@ -254,10 +543,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
       appBar: AppBar(
         title: const Text(
           'Discover Projects',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: textColor,
-          ),
+          style: TextStyle(fontWeight: FontWeight.bold, color: textColor),
         ),
         backgroundColor: Colors.white,
         elevation: 0,
@@ -301,13 +587,11 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: _categories.length,
-                    separatorBuilder: (_, _) =>
-                        const SizedBox(width: 8),
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (context, index) {
                       final category = _categories[index];
                       final value = category['value']!;
-                      final isSelected =
-                          (_selectedCategory ?? '') == value;
+                      final isSelected = (_selectedCategory ?? '') == value;
 
                       return ChoiceChip(
                         label: Text(category['label']!),
@@ -315,17 +599,14 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                         selectedColor: primaryColor,
                         backgroundColor: const Color(0xFFF3F5F9),
                         labelStyle: TextStyle(
-                          color: isSelected
-                              ? Colors.white
-                              : textColor,
+                          color: isSelected ? Colors.white : textColor,
                           fontWeight: FontWeight.w600,
                         ),
                         onSelected: (_) {
                           FocusScope.of(context).unfocus();
 
                           setState(() {
-                            _selectedCategory =
-                                value.isEmpty ? null : value;
+                            _selectedCategory = value.isEmpty ? null : value;
                           });
 
                           _loadProjects();
@@ -347,17 +628,13 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                         label: Text(
                           _activeAdvancedFilterCount > 0
                               ? 'Advanced Filters '
-                                  '($_activeAdvancedFilterCount)'
+                                    '($_activeAdvancedFilterCount)'
                               : 'Advanced Filters',
                         ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: primaryColor,
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 12,
-                          ),
-                          side: const BorderSide(
-                            color: primaryColor,
-                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          side: const BorderSide(color: primaryColor),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
@@ -383,11 +660,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
 
           // Project results.
           Expanded(
-            child: _buildProjectContent(
-              primaryColor,
-              textColor,
-              mutedColor,
-            ),
+            child: _buildProjectContent(primaryColor, textColor, mutedColor),
           ),
         ],
       ),
@@ -400,9 +673,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
     Color mutedColor,
   ) {
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
+      return const Center(child: CircularProgressIndicator());
     }
 
     if (_errorMessage != null) {
@@ -420,10 +691,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
               const SizedBox(height: 12),
               const Text(
                 'Could not load projects',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
               Text(
@@ -457,10 +725,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
               const SizedBox(height: 12),
               const Text(
                 'No projects found',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 6),
               const Text(
@@ -482,8 +747,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
     return RefreshIndicator(
       onRefresh: _refreshProjects,
       child: ListView.builder(
-        keyboardDismissBehavior:
-            ScrollViewKeyboardDismissBehavior.onDrag,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         itemCount: _projects.length,
@@ -502,13 +766,15 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
   }
 
   Future<void> _openProjectDetails(Project project) async {
-    if (_updatingBookmarks.isNotEmpty) return;
+    if (_updatingBookmarks.isNotEmpty ||
+        _updatingLikes.isNotEmpty ||
+        _loadingLikes.contains(project.id)) {
+      return;
+    }
     final deleted = await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => ProjectDetailsScreen(
-          project: project,
-        ),
+        builder: (context) => ProjectDetailsScreen(project: project),
       ),
     );
     if (!mounted) return;
@@ -516,6 +782,12 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
       await _loadProjects();
     }
     if (mounted) await _loadBookmarks();
+    if (mounted && deleted != true) {
+      await Future.wait([
+        _loadLikeStatus(project.id),
+        _loadCommentCount(project.id),
+      ]);
+    }
   }
 
   Widget _buildProjectCard(
@@ -536,9 +808,7 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: const Color(0xFFE9ECF2),
-              ),
+              border: Border.all(color: const Color(0xFFE9ECF2)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -590,7 +860,8 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                     else if (_bookmarkStatusError)
                       IconButton(
                         onPressed: _updatingBookmarks.isEmpty
-                            ? _loadBookmarks : null,
+                            ? _loadBookmarks
+                            : null,
                         tooltip: 'Retry bookmark status',
                         icon: Icon(Icons.refresh, color: primaryColor),
                       )
@@ -598,10 +869,12 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                       IconButton(
                         onPressed: () => _toggleBookmark(project),
                         tooltip: _bookmarkedIds.contains(project.id)
-                            ? 'Remove bookmark' : 'Save project',
+                            ? 'Remove bookmark'
+                            : 'Save project',
                         icon: Icon(
                           _bookmarkedIds.contains(project.id)
-                              ? Icons.bookmark : Icons.bookmark_border,
+                              ? Icons.bookmark
+                              : Icons.bookmark_border,
                           color: primaryColor,
                         ),
                       ),
@@ -664,34 +937,20 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                 // Project owner and team size.
                 Row(
                   children: [
-                    Icon(
-                      Icons.person_outline,
-                      size: 17,
-                      color: mutedColor,
-                    ),
+                    Icon(Icons.person_outline, size: 17, color: mutedColor),
                     const SizedBox(width: 5),
                     Expanded(
                       child: Text(
                         project.owner?.fullName ?? 'Project Owner',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: mutedColor,
-                        ),
+                        style: TextStyle(fontSize: 12, color: mutedColor),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    Icon(
-                      Icons.groups_outlined,
-                      size: 17,
-                      color: mutedColor,
-                    ),
+                    Icon(Icons.groups_outlined, size: 17, color: mutedColor),
                     const SizedBox(width: 5),
                     Text(
                       'Team: ${project.teamSize}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: mutedColor,
-                      ),
+                      style: TextStyle(fontSize: 12, color: mutedColor),
                     ),
                   ],
                 ),
@@ -711,16 +970,23 @@ class _ProjectDiscoveryScreenState extends State<ProjectDiscoveryScreen> {
                       Expanded(
                         child: Text(
                           project.location!,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: mutedColor,
-                          ),
+                          style: TextStyle(fontSize: 12, color: mutedColor),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],
                   ),
                 ],
+                const SizedBox(height: 12),
+                const Divider(height: 1),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(child: _buildLikeButton(project)),
+                    const SizedBox(width: 8),
+                    Expanded(child: _buildCommentButton(project)),
+                  ],
+                ),
               ],
             ),
           ),
@@ -741,12 +1007,10 @@ class _AdvancedFiltersSheet extends StatefulWidget {
   });
 
   @override
-  State<_AdvancedFiltersSheet> createState() =>
-      _AdvancedFiltersSheetState();
+  State<_AdvancedFiltersSheet> createState() => _AdvancedFiltersSheetState();
 }
 
-class _AdvancedFiltersSheetState
-    extends State<_AdvancedFiltersSheet> {
+class _AdvancedFiltersSheetState extends State<_AdvancedFiltersSheet> {
   late final TextEditingController _skillsController;
   late final TextEditingController _locationController;
 
@@ -754,13 +1018,9 @@ class _AdvancedFiltersSheetState
   void initState() {
     super.initState();
 
-    _skillsController = TextEditingController(
-      text: widget.initialSkills,
-    );
+    _skillsController = TextEditingController(text: widget.initialSkills);
 
-    _locationController = TextEditingController(
-      text: widget.initialLocation,
-    );
+    _locationController = TextEditingController(text: widget.initialLocation);
   }
 
   @override
@@ -872,11 +1132,7 @@ class _AdvancedFiltersSheetState
               const Text(
                 'Separate multiple skills with commas. '
                 'Projects matching any entered skill will appear.',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: mutedColor,
-                  height: 1.5,
-                ),
+                style: TextStyle(fontSize: 12, color: mutedColor, height: 1.5),
               ),
 
               const SizedBox(height: 20),
@@ -899,9 +1155,7 @@ class _AdvancedFiltersSheetState
                 onSubmitted: (_) => _applyFilters(),
                 decoration: InputDecoration(
                   hintText: 'e.g. Chittagong',
-                  prefixIcon: const Icon(
-                    Icons.location_on_outlined,
-                  ),
+                  prefixIcon: const Icon(Icons.location_on_outlined),
                   filled: true,
                   fillColor: const Color(0xFFF3F5F9),
                   border: OutlineInputBorder(
@@ -923,9 +1177,7 @@ class _AdvancedFiltersSheetState
                   style: ElevatedButton.styleFrom(
                     backgroundColor: primaryColor,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 15,
-                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 15),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),

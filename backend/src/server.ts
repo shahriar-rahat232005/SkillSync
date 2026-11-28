@@ -1,12 +1,23 @@
-
 import express from "express";
+import { createServer } from "node:http";
+
 import authRoutes from "./routes/auth.routes";
 import projectRoutes from "./routes/project.routes";
 import joinRequestRoutes from "./routes/join-request.routes";
 import bookmarkRoutes from "./routes/bookmark.routes";
+import likeRoutes from "./routes/like.routes";
+import commentRoutes from "./routes/comment.routes";
+
+import { initializeSocket } from "./sockets/socket";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+
+// Create a shared HTTP server.
+const httpServer = createServer(app);
+
+// Initialize the central Socket.IO manager.
+initializeSocket(httpServer);
 
 app.use(express.json());
 
@@ -18,11 +29,16 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+// Existing REST API routes.
 app.use("/api/auth", authRoutes);
 app.use("/api/projects", projectRoutes);
 app.use("/api", joinRequestRoutes);
 app.use("/api", bookmarkRoutes);
+app.use("/api", likeRoutes);
+app.use("/api", commentRoutes);
 
-app.listen(PORT, () => {
+// Start the shared HTTP server.
+httpServer.listen(PORT, () => {
   console.log(`SkillSync backend running at http://localhost:${PORT}`);
+  console.log("Socket.IO server initialized");
 });
