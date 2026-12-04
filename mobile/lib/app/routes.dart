@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 
 import 'auth_guard.dart';
@@ -17,22 +18,37 @@ class SkillSyncRoutes {
   static const String register = '/register';
   static const String login = '/login';
   static const String forgotPassword = '/forgot-password';
+  static const String emailVerification = '/verify-email';
   static const String authWelcome = '/auth-welcome';
   static const String profile = '/profile';
   static const String projectDiscovery = '/discover-projects';
   static const String savedProjects = '/saved-projects';
 
   static Map<String, WidgetBuilder> get routes => {
-        // Protected route: requires a valid JWT.
+        // Protected route: requires a valid JWT
+        // and verified email address.
         home: (context) => const AuthGuard(
               child: HomeScreen(),
             ),
 
         // Public routes.
         register: (context) => const RegisterScreen(),
+
         login: (context) => const LoginScreen(),
+
         forgotPassword: (context) =>
             const ForgotPasswordScreen(),
+
+        // Protected email verification route.
+        // AuthGuard retrieves the actual email address
+        // and verification status from the backend.
+        //
+        // Invalid session: LoginScreen.
+        // Unverified email: EmailVerificationScreen.
+        // Verified email: HomeScreen.
+        emailVerification: (context) => const AuthGuard(
+              child: HomeScreen(),
+            ),
 
         // Protected route: Account screen.
         authWelcome: (context) => const AuthGuard(

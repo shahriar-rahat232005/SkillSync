@@ -47,10 +47,22 @@ model User {
   isEmailVerified Boolean  @default(false)
   isPhoneVerified Boolean  @default(false)
 
+  // Email verification fields
+  emailVerificationCodeHash  String?   @db.VarChar(255)
+  emailVerificationExpiresAt DateTime?
+  emailVerificationAttempts  Int       @default(0)
+  emailVerificationSentAt    DateTime?
+  emailVerificationTarget    String?   @db.VarChar(191)
+
+  // Phone verification fields
+  phoneVerificationSentAt DateTime?
+
   // Password reset fields
   passwordResetCodeHash  String?   @db.VarChar(255)
   passwordResetExpiresAt DateTime?
   passwordResetAttempts  Int       @default(0)
+  passwordResetSentAt    DateTime?
+  passwordResetTarget    String?   @db.VarChar(191)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

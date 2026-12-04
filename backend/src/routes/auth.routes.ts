@@ -1,23 +1,203 @@
-
 import { Router } from "express";
-import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcrypt";
 import { Prisma } from "../generated/prisma/client";
 import { prisma } from "../lib/prisma";
+import { disconnectUserSockets } from "../sockets/socket";
+import { generateAuthToken } from "../config/auth";
 import {
-  generateAuthToken,
-  verifyAuthToken,
-} from "../config/auth";
-import {
+  checkUsernameSchema,
   loginSchema,
   registerSchema,
+  requestEmailVerificationSchema,
+  verifyEmailOtpSchema,
 } from "../validators/auth.validator";
-import { sendPasswordResetEmail } from "../services/email.service";
+import {
+  requestPasswordReset,
+  verifyPasswordResetCode,
+  resetPassword,
+} from "../services/password-reset.service";
+import { createRateLimiter } from "../middleware/rate-limit.middleware";
+import {
+  authenticate,
+  type AuthenticatedRequest,
+} from "../middleware/auth.middleware";
+
+import {
+  requestEmailVerification,
+  verifyEmailVerification,
+} from "../services/email-verification.service";
 
 const router = Router();
+const usernameRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 60,
+  message: "Too many username checks. Please try again later.",
+});
+
+
+// Email verification request IP rate limiter.
+const emailRequestIpRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  keyType: "ip",
+  message:
+    "Too many email verification requests from this network. Please try again later.",
+});
+
+// Email verification request account rate limiter.
+const emailRequestUserRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 5,
+  keyType: "user",
+  message:
+    "Too many email verification requests. Please try again later.",
+});
+
+// Email OTP verification IP rate limiter.
+const emailVerifyIpRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 60,
+  keyType: "ip",
+  message:
+    "Too many verification attempts from this network. Please try again later.",
+});
+
+// Email OTP verification account rate limiter.
+const emailVerifyUserRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  keyType: "user",
+  message:
+    "Too many verification attempts. Please try again later.",
+});
+
+
+// Public authentication and credential-change rate limiters.
+const registerIpRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+  keyType: "ip",
+  message: "Too many requests. Please try again later.",
+});
+
+const loginIpRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 30,
+  keyType: "ip",
+  message: "Too many requests. Please try again later.",
+});
+
+const loginIdentifierRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+  keyType: "identifier",
+  message: "Too many requests. Please try again later.",
+});
+
+const forgotPasswordIpRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+  keyType: "ip",
+  message: "Too many requests. Please try again later.",
+});
+
+const forgotPasswordEmailRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 5,
+  keyType: "email",
+  message: "Too many requests. Please try again later.",
+});
+
+const verifyResetIpRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 30,
+  keyType: "ip",
+  message: "Too many requests. Please try again later.",
+});
+
+const verifyResetEmailRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+  keyType: "email",
+  message: "Too many requests. Please try again later.",
+});
+
+const resetPasswordIpRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  keyType: "ip",
+  message: "Too many requests. Please try again later.",
+});
+
+const resetPasswordEmailRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+  keyType: "email",
+  message: "Too many requests. Please try again later.",
+});
+
+const changePasswordIpRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 30,
+  keyType: "ip",
+  message: "Too many requests. Please try again later.",
+});
+
+const changePasswordUserRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+  keyType: "user",
+  message: "Too many requests. Please try again later.",
+});
+
+// Check whether a username is available.
+router.get("/check-username", usernameRateLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+
+  try {
+    const validation = checkUsernameSchema.safeParse(req.query);
+
+    if (!validation.success) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid username",
+        errors: validation.error.issues.map((issue) => ({
+          field: issue.path.join("."),
+          message: issue.message,
+        })),
+      });
+
+      return;
+    }
+
+    const username = validation.data.username.toLowerCase();
+
+    const existingUser = await prisma.user.findUnique({
+      where: { username },
+      select: { id: true },
+    });
+
+    res.status(200).json({
+      success: true,
+      data: {
+        username,
+        available: existingUser === null,
+      },
+    });
+  } catch (error) {
+    console.error("Username availability error:", error);
+
+    res.status(500).json({
+      success: false,
+      message:
+        "Unable to check username availability. Please try again later.",
+    });
+  }
+});
 
 // Register a new user.
-router.post("/register", async (req, res) => {
+router.post("/register", registerIpRateLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const validation = registerSchema.safeParse(req.body);
 
@@ -30,6 +210,7 @@ router.post("/register", async (req, res) => {
           message: issue.message,
         })),
       });
+
       return;
     }
 
@@ -67,6 +248,7 @@ router.post("/register", async (req, res) => {
         success: false,
         message: `An account with this ${field} already exists`,
       });
+
       return;
     }
 
@@ -115,6 +297,7 @@ router.post("/register", async (req, res) => {
         success: false,
         message: "An account with these details already exists",
       });
+
       return;
     }
 
@@ -128,7 +311,8 @@ router.post("/register", async (req, res) => {
 });
 
 // Log in an existing user.
-router.post("/login", async (req, res) => {
+router.post("/login", loginIpRateLimiter, loginIdentifierRateLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const validation = loginSchema.safeParse(req.body);
 
@@ -141,6 +325,7 @@ router.post("/login", async (req, res) => {
           message: issue.message,
         })),
       });
+
       return;
     }
 
@@ -161,6 +346,7 @@ router.post("/login", async (req, res) => {
         success: false,
         message: "Invalid email/username or password",
       });
+
       return;
     }
 
@@ -174,6 +360,7 @@ router.post("/login", async (req, res) => {
         success: false,
         message: "Invalid email/username or password",
       });
+
       return;
     }
 
@@ -211,24 +398,24 @@ router.post("/login", async (req, res) => {
 });
 
 // Get the currently authenticated user.
-router.get("/me", async (req, res) => {
-  try {
-    const authHeader = req.headers.authorization;
+router.get("/me", authenticate, async (req: AuthenticatedRequest, res) => {
+  res.setHeader("Cache-Control", "no-store");
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+  try {
+    const userId = req.userId;
+
+    if (!userId) {
       res.status(401).json({
         success: false,
-        message: "Authentication token is required",
+        message: "Authentication is required",
       });
+
       return;
     }
 
-    const token = authHeader.substring(7);
-    const payload = verifyAuthToken(token);
-
     const user = await prisma.user.findUnique({
       where: {
-        id: payload.userId,
+        id: userId,
       },
       select: {
         id: true,
@@ -248,6 +435,7 @@ router.get("/me", async (req, res) => {
         success: false,
         message: "User account no longer exists",
       });
+
       return;
     }
 
@@ -259,29 +447,24 @@ router.get("/me", async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(401).json({
+    console.error("Get authenticated user error:", error);
+
+    res.status(500).json({
       success: false,
-      message: "Invalid or expired authentication token",
+      message: "Unable to retrieve authenticated user. Please try again.",
     });
   }
 });
 
 // Update the currently authenticated user's profile.
-router.patch("/me", async (req, res) => {
+router.patch("/me", authenticate, async (req: AuthenticatedRequest, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
-    // Verify authentication.
-    const authHeader = req.headers.authorization;
-
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication token is required",
-      });
+    const userId = req.userId;
+    if (!userId) {
+      res.status(401).json({ success: false, message: "Authentication is required" });
       return;
     }
-
-    const token = authHeader.substring(7);
-    const payload = verifyAuthToken(token);
 
     // Validate the request body.
     const body = req.body;
@@ -295,6 +478,7 @@ router.patch("/me", async (req, res) => {
         success: false,
         message: "Invalid profile data",
       });
+
       return;
     }
 
@@ -303,6 +487,7 @@ router.patch("/me", async (req, res) => {
       "username",
       "email",
       "phone",
+      "currentPassword",
     ];
 
     const suppliedFields = Object.keys(body);
@@ -315,10 +500,25 @@ router.patch("/me", async (req, res) => {
         success: false,
         message: "Provide valid profile fields to update",
       });
+
       return;
     }
 
+    if (!suppliedFields.some((field) => field !== "currentPassword")) {
+      res.status(400).json({ success: false, message: "Provide valid profile fields to update" });
+      return;
+    }
+
+    const currentUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, phone: true, passwordHash: true },
+    });
+    if (!currentUser) {
+      res.status(401).json({ success: false, message: "User account no longer exists" });
+      return;
+    }
     const updateData: Prisma.UserUpdateInput = {};
+    let emailChanged = false;
 
     // Validate and prepare full name.
     if (body.fullName !== undefined) {
@@ -331,6 +531,7 @@ router.patch("/me", async (req, res) => {
           success: false,
           message: "Full name must be between 2 and 100 characters",
         });
+
         return;
       }
 
@@ -348,6 +549,7 @@ router.patch("/me", async (req, res) => {
           message:
             "Username must be 3-30 characters and contain only letters, numbers, and underscores",
         });
+
         return;
       }
 
@@ -358,59 +560,107 @@ router.patch("/me", async (req, res) => {
     if (body.email !== undefined) {
       if (
         typeof body.email !== "string" ||
+        body.email.trim().length > 191 ||
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim())
       ) {
         res.status(400).json({
           success: false,
           message: "Please provide a valid email address",
         });
+
         return;
       }
 
-      updateData.email = body.email.trim().toLowerCase();
-
-      // Require email verification again after changing email.
-      updateData.isEmailVerified = false;
+      const normalizedEmail = body.email.trim().toLowerCase();
+      if (normalizedEmail !== currentUser.email) {
+        if (typeof body.currentPassword !== "string" || body.currentPassword.length === 0) {
+          res.status(400).json({
+            success: false,
+            message: "Current password is required to change your email address",
+            code: "CURRENT_PASSWORD_REQUIRED",
+          });
+          return;
+        }
+        if (!(await bcrypt.compare(body.currentPassword, currentUser.passwordHash))) {
+          res.status(403).json({
+            success: false,
+            message: "Current password is incorrect",
+            code: "INCORRECT_CURRENT_PASSWORD",
+          });
+          return;
+        }
+        emailChanged = true;
+        updateData.email = normalizedEmail;
+        updateData.isEmailVerified = false;
+        updateData.emailVerificationCodeHash = null;
+        updateData.emailVerificationExpiresAt = null;
+        updateData.emailVerificationAttempts = 0;
+        updateData.emailVerificationSentAt = null;
+        updateData.emailVerificationTarget = null;
+        updateData.passwordResetCodeHash = null;
+        updateData.passwordResetExpiresAt = null;
+        updateData.passwordResetAttempts = 0;
+        updateData.passwordResetTarget = null;
+      }
     }
 
     // Validate and prepare phone number.
     if (body.phone !== undefined) {
-      if (body.phone === null || body.phone === "") {
-        updateData.phone = null;
-        updateData.isPhoneVerified = false;
-      } else if (
-        typeof body.phone !== "string" ||
-        !/^\+?[0-9]{7,15}$/.test(body.phone.trim())
-      ) {
-        res.status(400).json({
-          success: false,
-          message: "Please provide a valid phone number",
-        });
+      let normalizedPhone: string | null;
+      if (body.phone === null || (typeof body.phone === "string" && body.phone.trim() === "")) {
+        normalizedPhone = null;
+      } else if (typeof body.phone !== "string" || !/^\+?[0-9]{7,15}$/.test(body.phone.trim())) {
+        res.status(400).json({ success: false, message: "Please provide a valid phone number" });
         return;
       } else {
-        updateData.phone = body.phone.trim();
+        normalizedPhone = body.phone.trim();
+      }
+      if (normalizedPhone !== currentUser.phone) {
+        updateData.phone = normalizedPhone;
         updateData.isPhoneVerified = false;
+        updateData.phoneVerificationSentAt = null;
       }
     }
 
-    // Update only the authenticated user's record.
-    const user = await prisma.user.update({
-      where: {
-        id: payload.userId,
+    const userSelect = {
+      id: true,
+      fullName: true,
+      username: true,
+      email: true,
+      phone: true,
+      role: true,
+      isEmailVerified: true,
+      isPhoneVerified: true,
+      createdAt: true,
+    } as const;
+    const updateWhere: Prisma.UserWhereUniqueInput = {
+  id: userId,
+  email: currentUser.email,
+  AND: [
+    {
+      phone: {
+        equals: currentUser.phone,
       },
-      data: updateData,
-      select: {
-        id: true,
-        fullName: true,
-        username: true,
-        email: true,
-        phone: true,
-        role: true,
-        isEmailVerified: true,
-        isPhoneVerified: true,
-        createdAt: true,
-      },
-    });
+    },
+  ],
+  ...(emailChanged ? { passwordHash: currentUser.passwordHash } : {}),
+};
+    const user = Object.keys(updateData).length === 0
+      ? await prisma.user.findUnique({ where: updateWhere, select: userSelect })
+      : await prisma.user.update({ where: updateWhere, data: updateData, select: userSelect });
+    if (!user) {
+      res.status(409).json({ success: false, message: "Account information has changed. Please refresh your profile and try again." });
+      return;
+    }
+
+    // Revoke active real-time connections after a successful email change.
+    if (emailChanged) {
+      disconnectUserSockets(
+        userId,
+        "EMAIL_VERIFICATION_REQUIRED",
+        "Please verify your new email address to continue.",
+      );
+    }
 
     res.status(200).json({
       success: true,
@@ -429,6 +679,7 @@ router.patch("/me", async (req, res) => {
         message:
           "This email, username, or phone number is already being used by another account",
       });
+
       return;
     }
 
@@ -436,32 +687,12 @@ router.patch("/me", async (req, res) => {
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2025"
     ) {
-      res.status(404).json({
+      res.status(409).json({
         success: false,
-        message: "User account not found",
+        message: "Account information has changed. Please refresh your profile and try again.",
       });
-      return;
-    }
 
-    // Invalid or expired JWT.
-    if (error instanceof Error) {
-      try {
-        // verifyAuthToken throws when the token is invalid.
-        // The update operation is not reached in that case.
-        if (
-          error.name === "JsonWebTokenError" ||
-          error.name === "TokenExpiredError" ||
-          error.name === "NotBeforeError"
-        ) {
-          res.status(401).json({
-            success: false,
-            message: "Invalid or expired authentication token",
-          });
-          return;
-        }
-      } catch {
-        // Continue to the general error response.
-      }
+      return;
     }
 
     console.error("Profile update error:", error);
@@ -473,146 +704,144 @@ router.patch("/me", async (req, res) => {
   }
 });
 
-
 // Change the currently authenticated user's password.
-router.patch("/change-password", async (req, res) => {
-  try {
-    // Verify authentication.
-    const authHeader = req.headers.authorization;
+router.patch(
+  "/change-password",
+  changePasswordIpRateLimiter,
+  authenticate,
+  changePasswordUserRateLimiter,
+  async (req: AuthenticatedRequest, res) => {
+    res.setHeader("Cache-Control", "no-store");
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication token is required",
+    try {
+      const userId = req.userId;
+
+      if (!userId) {
+        res.status(401).json({
+          success: false,
+          message: "Authentication is required",
+        });
+        return;
+      }
+
+      const { currentPassword, newPassword } = req.body ?? {};
+
+      if (
+        typeof currentPassword !== "string" ||
+        currentPassword.length === 0 ||
+        typeof newPassword !== "string"
+      ) {
+        res.status(400).json({
+          success: false,
+          message: "Current password and new password are required",
+        });
+        return;
+      }
+
+      if (newPassword.length < 8) {
+        res.status(400).json({
+          success: false,
+          message: "New password must contain at least 8 characters",
+        });
+        return;
+      }
+
+      // bcrypt processes at most 72 UTF-8 bytes.
+      if (Buffer.byteLength(newPassword, "utf8") > 72) {
+        res.status(400).json({
+          success: false,
+          message: "New password must not exceed 72 UTF-8 bytes",
+        });
+        return;
+      }
+
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true, passwordHash: true },
       });
-      return;
-    }
 
-    const token = authHeader.substring(7);
-    const payload = verifyAuthToken(token);
+      if (!user) {
+        res.status(401).json({
+          success: false,
+          message: "User account no longer exists",
+        });
+        return;
+      }
 
-    // Validate request body.
-    const { currentPassword, newPassword } = req.body ?? {};
+      if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
+        res.status(401).json({
+          success: false,
+          message: "Current password is incorrect",
+        });
+        return;
+      }
 
-    if (
-      typeof currentPassword !== "string" ||
-      typeof newPassword !== "string"
-    ) {
-      res.status(400).json({
-        success: false,
-        message: "Current password and new password are required",
+      if (await bcrypt.compare(newPassword, user.passwordHash)) {
+        res.status(400).json({
+          success: false,
+          message: "New password must be different from current password",
+        });
+        return;
+      }
+
+      const newPasswordHash = await bcrypt.hash(newPassword, 12);
+
+      // Update only if the credentials have not changed concurrently.
+      const result = await prisma.user.updateMany({
+        where: {
+          id: user.id,
+          email: user.email,
+          passwordHash: user.passwordHash,
+        },
+        data: {
+          passwordHash: newPasswordHash,
+          passwordResetCodeHash: null,
+          passwordResetExpiresAt: null,
+          passwordResetAttempts: 0,
+          passwordResetTarget: null,
+        },
       });
-      return;
-    }
 
-    if (newPassword.length < 8) {
-      res.status(400).json({
-        success: false,
-        message: "New password must contain at least 8 characters",
+      if (result.count !== 1) {
+        res.status(409).json({
+          success: false,
+          message: "Account credentials have changed. Please try again.",
+        });
+        return;
+      }
+
+      // End current real-time connections after changing the password.
+      disconnectUserSockets(
+        userId,
+        "SESSION_REVOKED",
+        "Your password has changed. Please reconnect.",
+      );
+
+      res.status(200).json({
+        success: true,
+        message: "Password changed successfully",
       });
-      return;
-    }
+    } catch (error) {
+      console.error("Change password error:", error);
 
-    if (newPassword.length > 72) {
-      res.status(400).json({
+      res.status(500).json({
         success: false,
-        message: "New password cannot exceed 72 characters",
+        message: "An unexpected error occurred while changing the password",
       });
-      return;
     }
-
-    if (currentPassword === newPassword) {
-      res.status(400).json({
-        success: false,
-        message: "New password must be different from current password",
-      });
-      return;
-    }
-
-    // Find the authenticated user.
-    const user = await prisma.user.findUnique({
-      where: {
-        id: payload.userId,
-      },
-      select: {
-        id: true,
-        passwordHash: true,
-      },
-    });
-
-    if (!user) {
-      res.status(404).json({
-        success: false,
-        message: "User account not found",
-      });
-      return;
-    }
-
-    // Verify the current password.
-    const passwordMatches = await bcrypt.compare(
-      currentPassword,
-      user.passwordHash,
-    );
-
-    if (!passwordMatches) {
-      res.status(401).json({
-        success: false,
-        message: "Current password is incorrect",
-      });
-      return;
-    }
-
-    // Hash the new password.
-    const newPasswordHash = await bcrypt.hash(newPassword, 12);
-
-    // Save the new password hash in MySQL.
-    await prisma.user.update({
-      where: {
-        id: user.id,
-      },
-      data: {
-        passwordHash: newPasswordHash,
-      },
-    });
-
-    res.status(200).json({
-      success: true,
-      message: "Password changed successfully",
-    });
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      (
-        error.name === "JsonWebTokenError" ||
-        error.name === "TokenExpiredError" ||
-        error.name === "NotBeforeError"
-      )
-    ) {
-      res.status(401).json({
-        success: false,
-        message: "Invalid or expired authentication token",
-      });
-      return;
-    }
-
-    console.error("Change password error:", error);
-
-    res.status(500).json({
-      success: false,
-      message: "An unexpected error occurred while changing the password",
-    });
-  }
-});
+  },
+);
 
 // Request a password-reset code.
-router.post("/forgot-password", async (req, res) => {
+router.post("/forgot-password", forgotPasswordIpRateLimiter, forgotPasswordEmailRateLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const email =
       typeof req.body?.email === "string"
         ? req.body.email.trim().toLowerCase()
         : "";
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (email.length > 191 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       res.status(400).json({
         success: false,
         message: "Please provide a valid email address",
@@ -620,70 +849,10 @@ router.post("/forgot-password", async (req, res) => {
       return;
     }
 
-    const user = await prisma.user.findUnique({
-      where: { email },
-      select: { id: true },
-    });
-
-    // Use the same response whether the account exists or not.
-    const message =
-      "If an account exists with this email, a password-reset code will be sent.";
-
-    if (!user) {
-      res.status(200).json({
-        success: true,
-        message,
-      });
-      return;
-    }
-
-    // Generate a six-digit reset code.
-    const resetCode = randomInt(100000, 1000000).toString();
-
-    // Store only the SHA-256 hash of the code.
-    const resetCodeHash = createHash("sha256")
-      .update(resetCode)
-      .digest("hex");
-
-    // Save the code hash and its 10-minute expiry.
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        passwordResetCodeHash: resetCodeHash,
-        passwordResetExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
-        passwordResetAttempts: 0,
-      },
-    });
-
-    try {
-      await sendPasswordResetEmail(email, resetCode);
-    } catch (emailError) {
-      // Clear the reset code if the email could not be sent.
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          passwordResetCodeHash: null,
-          passwordResetExpiresAt: null,
-          passwordResetAttempts: 0,
-        },
-      });
-
-      console.error("Password-reset email error:", emailError);
-
-      res.status(500).json({
-        success: false,
-        message: "Unable to send the password-reset email. Please try again later.",
-      });
-      return;
-    }
-
-    res.status(200).json({
-      success: true,
-      message,
-    });
-  } catch (error) {
-    console.error("Forgot password error:", error);
-
+    const result = await requestPasswordReset(email);
+    res.status(200).json(result);
+  } catch {
+    console.error("Forgot password request failed.");
     res.status(500).json({
       success: false,
       message: "An unexpected error occurred while requesting a password reset",
@@ -691,22 +860,23 @@ router.post("/forgot-password", async (req, res) => {
   }
 });
 
-// Verify a password-reset code.
-router.post("/verify-reset-code", async (req, res) => {
+// Verify a password-reset code without consuming it.
+router.post("/verify-reset-code", verifyResetIpRateLimiter, verifyResetEmailRateLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const email =
       typeof req.body?.email === "string"
         ? req.body.email.trim().toLowerCase()
         : "";
-
     const resetCode =
       typeof req.body?.resetCode === "string"
         ? req.body.resetCode.trim()
         : "";
 
     if (
+      email.length > 191 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-      !/^\d{6}$/.test(resetCode)
+      !/^[0-9]{6}$/.test(resetCode)
     ) {
       res.status(400).json({
         success: false,
@@ -715,98 +885,21 @@ router.post("/verify-reset-code", async (req, res) => {
       return;
     }
 
-    const user = await prisma.user.findUnique({
-      where: { email },
-      select: {
-        id: true,
-        passwordResetCodeHash: true,
-        passwordResetExpiresAt: true,
-        passwordResetAttempts: true,
-      },
-    });
-
-    if (
-      !user ||
-      !user.passwordResetCodeHash ||
-      !user.passwordResetExpiresAt
-    ) {
-      res.status(400).json({
+    const result = await verifyPasswordResetCode(email, resetCode);
+    if (!result.success) {
+      res.status(result.statusCode).json({
         success: false,
-        message: "Invalid or expired reset code",
+        message: result.message,
+        ...(result.remainingAttempts !== undefined
+          ? { data: { remainingAttempts: result.remainingAttempts } }
+          : {}),
       });
       return;
     }
 
-    if (user.passwordResetExpiresAt.getTime() <= Date.now()) {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          passwordResetCodeHash: null,
-          passwordResetExpiresAt: null,
-          passwordResetAttempts: 0,
-        },
-      });
-
-      res.status(400).json({
-        success: false,
-        message: "Reset code has expired. Please request a new one.",
-      });
-      return;
-    }
-
-    if (user.passwordResetAttempts >= 5) {
-      res.status(400).json({
-        success: false,
-        message: "Too many incorrect attempts. Please request a new code.",
-      });
-      return;
-    }
-
-    const submittedHash = createHash("sha256")
-      .update(resetCode)
-      .digest("hex");
-
-    const storedHash = Buffer.from(user.passwordResetCodeHash, "hex");
-    const submittedHashBuffer = Buffer.from(submittedHash, "hex");
-
-    const codeMatches =
-      storedHash.length === submittedHashBuffer.length &&
-      timingSafeEqual(storedHash, submittedHashBuffer);
-
-    if (!codeMatches) {
-      const newAttempts = user.passwordResetAttempts + 1;
-
-      await prisma.user.update({
-        where: { id: user.id },
-        data:
-          newAttempts >= 5
-            ? {
-                passwordResetCodeHash: null,
-                passwordResetExpiresAt: null,
-                passwordResetAttempts: 0,
-              }
-            : {
-                passwordResetAttempts: newAttempts,
-              },
-      });
-
-      res.status(400).json({
-        success: false,
-        message:
-          newAttempts >= 5
-            ? "Too many incorrect attempts. Please request a new code."
-            : `Incorrect reset code. ${5 - newAttempts} attempts remaining.`,
-      });
-      return;
-    }
-
-    res.status(200).json({
-      success: true,
-      message: "Reset code verified successfully",
-    });
-  } catch (error) {
-    console.error("Reset-code verification error:", error);
-
+    res.status(200).json(result);
+  } catch {
+    console.error("Reset-code verification failed.");
     res.status(500).json({
       success: false,
       message: "An unexpected error occurred while verifying the reset code",
@@ -815,23 +908,23 @@ router.post("/verify-reset-code", async (req, res) => {
 });
 
 // Reset the password using a valid reset code.
-router.post("/reset-password", async (req, res) => {
+router.post("/reset-password", resetPasswordIpRateLimiter, resetPasswordEmailRateLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const email =
       typeof req.body?.email === "string"
         ? req.body.email.trim().toLowerCase()
         : "";
-
     const resetCode =
       typeof req.body?.resetCode === "string"
         ? req.body.resetCode.trim()
         : "";
-
     const newPassword = req.body?.newPassword;
 
     if (
+      email.length > 191 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-      !/^\d{6}$/.test(resetCode) ||
+      !/^[0-9]{6}$/.test(resetCode) ||
       typeof newPassword !== "string"
     ) {
       res.status(400).json({
@@ -841,125 +934,199 @@ router.post("/reset-password", async (req, res) => {
       return;
     }
 
-    if (newPassword.length < 8 || newPassword.length > 72) {
-      res.status(400).json({
+    const result = await resetPassword(email, resetCode, newPassword);
+    if (!result.success) {
+      res.status(result.statusCode).json({
         success: false,
-        message: "Password must contain between 8 and 72 characters",
+        message: result.message,
+        ...(result.remainingAttempts !== undefined
+          ? { data: { remainingAttempts: result.remainingAttempts } }
+          : {}),
       });
       return;
     }
 
-    const user = await prisma.user.findUnique({
-      where: { email },
-      select: {
-        id: true,
-        passwordResetCodeHash: true,
-        passwordResetExpiresAt: true,
-        passwordResetAttempts: true,
-      },
-    });
-
-    if (
-      !user ||
-      !user.passwordResetCodeHash ||
-      !user.passwordResetExpiresAt
-    ) {
-      res.status(400).json({
-        success: false,
-        message: "Invalid or expired reset code",
-      });
-      return;
-    }
-
-    if (user.passwordResetExpiresAt.getTime() <= Date.now()) {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          passwordResetCodeHash: null,
-          passwordResetExpiresAt: null,
-          passwordResetAttempts: 0,
-        },
-      });
-
-      res.status(400).json({
-        success: false,
-        message: "Reset code has expired. Please request a new one.",
-      });
-      return;
-    }
-
-    if (user.passwordResetAttempts >= 5) {
-      res.status(400).json({
-        success: false,
-        message: "Too many incorrect attempts. Please request a new code.",
-      });
-      return;
-    }
-
-    const submittedHash = createHash("sha256")
-      .update(resetCode)
-      .digest("hex");
-
-    const storedHash = Buffer.from(user.passwordResetCodeHash, "hex");
-    const submittedHashBuffer = Buffer.from(submittedHash, "hex");
-
-    const codeMatches =
-      storedHash.length === submittedHashBuffer.length &&
-      timingSafeEqual(storedHash, submittedHashBuffer);
-
-    if (!codeMatches) {
-      const newAttempts = user.passwordResetAttempts + 1;
-
-      await prisma.user.update({
-        where: { id: user.id },
-        data:
-          newAttempts >= 5
-            ? {
-                passwordResetCodeHash: null,
-                passwordResetExpiresAt: null,
-                passwordResetAttempts: 0,
-              }
-            : {
-                passwordResetAttempts: newAttempts,
-              },
-      });
-
-      res.status(400).json({
-        success: false,
-        message:
-          newAttempts >= 5
-            ? "Too many incorrect attempts. Please request a new code."
-            : `Incorrect reset code. ${5 - newAttempts} attempts remaining.`,
-      });
-      return;
-    }
-
-    // Hash the new password.
-    const newPasswordHash = await bcrypt.hash(newPassword, 12);
-
-    // Update the password and invalidate the reset code.
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        passwordHash: newPasswordHash,
-        passwordResetCodeHash: null,
-        passwordResetExpiresAt: null,
-        passwordResetAttempts: 0,
-      },
-    });
-
-    res.status(200).json({
-      success: true,
-      message: "Password reset successfully. You can now log in.",
-    });
-  } catch (error) {
-    console.error("Password reset error:", error);
-
+    res.status(200).json(result);
+  } catch {
+    console.error("Password reset failed.");
     res.status(500).json({
       success: false,
       message: "An unexpected error occurred while resetting the password",
     });
   }
 });
+
+// Request an email verification OTP.
+router.post(
+  "/request-email-verification",
+  emailRequestIpRateLimiter,
+  authenticate,
+  emailRequestUserRateLimiter,
+  async (req: AuthenticatedRequest, res) => {
+    res.setHeader("Cache-Control", "no-store");
+
+    try {
+      // Validate the request body.
+      const validation =
+        requestEmailVerificationSchema.safeParse(req.body);
+
+      if (!validation.success) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid email verification request",
+          errors: validation.error.issues.map((issue) => ({
+            field: issue.path.join("."),
+            message: issue.message,
+          })),
+        });
+
+        return;
+      }
+
+      // Retrieve the authenticated user's ID.
+      const userId = req.userId;
+
+      if (!userId) {
+        res.status(401).json({
+          success: false,
+          message: "Authentication is required",
+        });
+
+        return;
+      }
+
+      // Generate, store and send the verification OTP.
+      const result = await requestEmailVerification(userId);
+
+      if (!result.success) {
+        if (result.retryAfterSeconds !== undefined) {
+          res.setHeader(
+            "Retry-After",
+            result.retryAfterSeconds.toString(),
+          );
+        }
+
+        res.status(result.statusCode).json({
+          success: false,
+          message: result.message,
+          ...(result.retryAfterSeconds !== undefined
+            ? {
+                data: {
+                  retryAfterSeconds: result.retryAfterSeconds,
+                },
+              }
+            : {}),
+        });
+
+        return;
+      }
+
+      res.status(200).json({
+        success: true,
+        message: result.message,
+        data: {
+          expiresInSeconds: result.expiresInSeconds,
+          resendAfterSeconds: result.resendAfterSeconds,
+        },
+      });
+    } catch {
+      console.error("Email verification request failed.");
+
+      res.status(500).json({
+        success: false,
+        message:
+          "An unexpected error occurred while requesting email verification",
+      });
+    }
+  },
+);
+
+
+// Verify an email verification OTP.
+router.post(
+  "/verify-email",
+  emailVerifyIpRateLimiter,
+  authenticate,
+  emailVerifyUserRateLimiter,
+  async (req: AuthenticatedRequest, res) => {
+    res.setHeader("Cache-Control", "no-store");
+
+    try {
+      // Validate the request body.
+      const validation =
+        verifyEmailOtpSchema.safeParse(req.body);
+
+      if (!validation.success) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid email verification data",
+          errors: validation.error.issues.map((issue) => ({
+            field: issue.path.join("."),
+            message: issue.message,
+          })),
+        });
+
+        return;
+      }
+
+      // Retrieve the authenticated user's ID.
+      const userId = req.userId;
+
+      if (!userId) {
+        res.status(401).json({
+          success: false,
+          message: "Authentication is required",
+        });
+
+        return;
+      }
+
+      // Retrieve the submitted OTP.
+      const { code } = validation.data;
+
+      // Verify the OTP using the verification service.
+      const result = await verifyEmailVerification(
+        userId,
+        code,
+      );
+
+      // Handle unsuccessful verification.
+      if (!result.success) {
+        res.status(result.statusCode).json({
+          success: false,
+          message: result.message,
+          ...(result.remainingAttempts !== undefined
+            ? {
+                data: {
+                  remainingAttempts:
+                    result.remainingAttempts,
+                },
+              }
+            : {}),
+        });
+
+        return;
+      }
+
+      // Return successful email verification.
+      res.status(200).json({
+        success: true,
+        message: result.message,
+        data: {
+          isEmailVerified: result.isEmailVerified,
+        },
+      });
+    } catch {
+      console.error("Email OTP verification failed.");
+
+      res.status(500).json({
+        success: false,
+        message:
+          "An unexpected error occurred while verifying your email",
+      });
+    }
+  },
+);
+
 
 export default router;

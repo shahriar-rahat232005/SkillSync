@@ -3,6 +3,7 @@ import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import {
   authenticate,
+  requireVerifiedEmail,
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware";
 
@@ -12,6 +13,7 @@ const router = Router();
 router.post(
   "/projects/:id/bookmark",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -73,6 +75,7 @@ router.post(
 router.delete(
   "/projects/:id/bookmark",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -115,6 +118,7 @@ router.delete(
 router.get(
   "/bookmarks/me",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const bookmarks = await prisma.bookmark.findMany({
@@ -172,6 +176,7 @@ router.get(
 router.get(
   "/projects/:id/bookmark",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;

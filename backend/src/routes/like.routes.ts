@@ -1,7 +1,9 @@
+
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import {
   authenticate,
+  requireVerifiedEmail,
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware";
 
@@ -27,6 +29,7 @@ function emitLikeUpdate(projectId: string): void {
 router.post(
   "/projects/:id/like",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -102,6 +105,7 @@ router.post(
 router.delete(
   "/projects/:id/like",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -171,6 +175,7 @@ router.delete(
 router.get(
   "/projects/:id/like",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;

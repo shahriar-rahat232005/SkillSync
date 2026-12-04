@@ -1,41 +1,117 @@
 import type { Socket } from "socket.io";
+
 import { verifyAuthToken } from "../config/auth";
 import { prisma } from "../lib/prisma";
 
+// Create a socket authentication error with a machine-readable code.
+function createSocketAuthError(
+  message: string,
+  code: string,
+): Error & { data: { code: string } } {
+  return Object.assign(new Error(message), {
+    data: { code },
+  });
+}
+
+// Authenticate incoming Socket.IO connections.
 export async function authenticateSocket(
   socket: Socket,
   next: (err?: Error) => void,
 ): Promise<void> {
-  try {
-    // Retrieve the JWT from the socket handshake.
-    const token = socket.handshake.auth.token;
+  // Retrieve the JWT from the socket handshake.
+  const token = socket.handshake.auth?.token;
 
-    if (typeof token !== "string" || !token.trim()) {
-      next(new Error("Authentication token is required"));
+  if (typeof token !== "string" || !token.trim()) {
+    next(
+      createSocketAuthError(
+        "Authentication token is required",
+        "AUTH_TOKEN_REQUIRED",
+      ),
+    );
+    return;
+  }
+
+  let payload: ReturnType<typeof verifyAuthToken>;
+
+  // Validate the JWT separately from database operations.
+  try {
+    payload = verifyAuthToken(token.trim());
+  } catch {
+    next(
+      createSocketAuthError(
+        "Invalid or expired authentication token",
+        "INVALID_AUTH_TOKEN",
+      ),
+    );
+    return;
+  }
+
+  try {
+    // Retrieve the current user information from the database.
+    const user = await prisma.user.findUnique({
+      where: {
+        id: payload.userId,
+      },
+      select: {
+        id: true,
+        email: true,
+        isEmailVerified: true,
+      },
+    });
+
+    // Reject connections from deleted or nonexistent accounts.
+    if (!user) {
+      next(
+        createSocketAuthError(
+          "User account no longer exists",
+          "USER_NOT_FOUND",
+        ),
+      );
       return;
     }
 
-    // Verify the JWT using the existing authentication system.
-    const payload = verifyAuthToken(token);
+    // Require email verification before allowing socket access.
+    if (user.isEmailVerified !== true) {
+      next(
+        createSocketAuthError(
+          "Please verify your email address to continue",
+          "EMAIL_VERIFICATION_REQUIRED",
+        ),
+      );
+      return;
+    }
 
-    // Check whether the user still exists.
-    const user = await prisma.user.findUnique({
-      where: { id: payload.userId },
-      select: { id: true },
-    });
+    // Convert the JWT expiration timestamp to milliseconds.
+    const tokenExpiresAt = payload.exp * 1000;
 
-    if (!user) {
-      next(new Error("User account no longer exists"));
+    // Ensure the JWT did not expire during the database query.
+    if (tokenExpiresAt <= Date.now()) {
+      next(
+        createSocketAuthError(
+          "Authentication token has expired",
+          "INVALID_AUTH_TOKEN",
+        ),
+      );
       return;
     }
 
     // Store authenticated user information.
     socket.data.userId = user.id;
-    socket.data.userEmail = payload.email;
+    socket.data.userEmail = user.email;
+    socket.data.isEmailVerified = user.isEmailVerified;
+    socket.data.tokenExpiresAt = tokenExpiresAt;
+  } catch (error) {
+    console.error("Socket authentication database error:", error);
 
-    // Allow the socket connection.
-    next();
-  } catch {
-    next(new Error("Invalid or expired authentication token"));
+    next(
+      createSocketAuthError(
+        "Unable to authenticate user. Please try again.",
+        "AUTHENTICATION_ERROR",
+      ),
+    );
+    return;
   }
+
+  // Allow the authenticated and verified socket connection.
+  next();
 }

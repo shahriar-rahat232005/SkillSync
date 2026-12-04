@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 
 import 'app/app.dart';
-import 'services/api_service.dart';
+import 'services/secure_storage_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -10,13 +10,16 @@ Future<void> main() async {
   bool isLoggedIn = false;
 
   try {
-    // Verify the saved JWT with the backend.
-    isLoggedIn = await ApiService.verifySession();
+    // Check whether a saved authentication token exists.
+    final token = await SecureStorageService.getToken();
+
+    isLoggedIn = token != null && token.trim().isNotEmpty;
   } catch (error) {
-    // Keep the saved token if the server is unavailable.
-    debugPrint('Session verification failed: $error');
+    // Handle secure storage access errors.
+    debugPrint('Unable to restore saved session.');
   }
 
+  // AuthGuard handles JWT validation and email verification.
   runApp(
     SkillSyncApp(
       isLoggedIn: isLoggedIn,

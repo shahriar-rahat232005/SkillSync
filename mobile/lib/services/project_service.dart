@@ -40,7 +40,10 @@ class ProjectService {
     final uri = Uri.parse('$_baseUrl/projects')
         .replace(queryParameters: queryParameters);
 
-    final response = await http.get(uri);
+    final response = await http.get(
+      uri,
+      headers: await ApiService.getAuthHeaders(),
+    );
 
     final data = _handleResponse(response);
     final responseData = data['data'];
@@ -107,6 +110,7 @@ class ProjectService {
   static Future<Project> getProjectById(String projectId) async {
     final response = await http.get(
       Uri.parse('$_baseUrl/projects/$projectId'),
+      headers: await ApiService.getAuthHeaders(),
     );
 
     final data = _handleResponse(response);

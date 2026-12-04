@@ -1,7 +1,9 @@
+
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import {
   authenticate,
+  requireVerifiedEmail,
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware";
 
@@ -40,6 +42,7 @@ function emitCommentUpdate(projectId: string): void {
 router.post(
   "/projects/:id/comments",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -119,6 +122,7 @@ router.post(
 router.get(
   "/projects/:id/comments",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -210,6 +214,7 @@ router.get(
 router.patch(
   "/projects/:id/comments/:commentId",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -308,6 +313,7 @@ router.patch(
 router.delete(
   "/projects/:id/comments/:commentId",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;

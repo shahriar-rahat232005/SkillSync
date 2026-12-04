@@ -4,6 +4,7 @@ import { ProjectStatus } from "../generated/prisma/enums";
 import { prisma } from "../lib/prisma";
 import {
   authenticate,
+  requireVerifiedEmail,
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware";
 import {
@@ -17,6 +18,7 @@ const router = Router();
 router.post(
   "/projects/:id/join-requests",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const validation = createJoinRequestSchema.safeParse(req.body);
@@ -130,6 +132,7 @@ router.post(
 router.get(
   "/projects/:id/join-requests",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -202,6 +205,7 @@ router.get(
 router.patch(
   "/projects/:id/join-requests/:requestId",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const validation = updateJoinRequestSchema.safeParse(req.body);
@@ -384,6 +388,7 @@ router.patch(
 router.get(
   "/join-requests/me",
   authenticate,
+  requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
       const joinRequests = await prisma.joinRequest.findMany({

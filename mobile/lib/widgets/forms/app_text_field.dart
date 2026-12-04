@@ -12,6 +12,11 @@ class AppTextField extends StatelessWidget {
     this.prefixIcon,
     this.textCapitalization = TextCapitalization.none,
     this.enabled = true,
+    this.onChanged,
+    this.suffixIcon,
+    this.helperText,
+    this.helperStyle,
+    this.autovalidateMode = AutovalidateMode.disabled,
   });
 
   final TextEditingController controller;
@@ -23,6 +28,13 @@ class AppTextField extends StatelessWidget {
   final TextCapitalization textCapitalization;
   final bool enabled;
 
+  // Optional parameters for real-time validation.
+  final ValueChanged<String>? onChanged;
+  final Widget? suffixIcon;
+  final String? helperText;
+  final TextStyle? helperStyle;
+  final AutovalidateMode autovalidateMode;
+
   @override
   Widget build(BuildContext context) {
     return TextFormField(
@@ -31,12 +43,19 @@ class AppTextField extends StatelessWidget {
       keyboardType: keyboardType,
       textCapitalization: textCapitalization,
       enabled: enabled,
+      onChanged: onChanged,
+      autovalidateMode: autovalidateMode,
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
         prefixIcon: prefixIcon == null
             ? null
             : Icon(prefixIcon),
+        suffixIcon: suffixIcon,
+        helperText: helperText,
+        helperStyle: helperStyle,
+        helperMaxLines: 3,
+        errorMaxLines: 3,
         filled: true,
         fillColor: Colors.white,
         border: OutlineInputBorder(

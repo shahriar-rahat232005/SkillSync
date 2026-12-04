@@ -13,6 +13,38 @@ class AppValidators {
     return null;
   }
 
+  // Username validation (used during registration).
+  static String? username(String? value) {
+    final requiredError = requiredField(
+      value,
+      fieldName: 'Username',
+    );
+
+    if (requiredError != null) {
+      return requiredError;
+    }
+
+    final usernameValue = value!.trim();
+
+    if (usernameValue.length < 3) {
+      return 'Username must be at least 3 characters.';
+    }
+
+    if (usernameValue.length > 30) {
+      return 'Username must not exceed 30 characters.';
+    }
+
+    final usernamePattern = RegExp(
+      r'^[A-Za-z0-9_]+$',
+    );
+
+    if (!usernamePattern.hasMatch(usernameValue)) {
+      return 'Username can contain only letters, numbers, and underscores.';
+    }
+
+    return null;
+  }
+
   // Email validation (used during registration).
   static String? email(String? value) {
     final requiredError = requiredField(

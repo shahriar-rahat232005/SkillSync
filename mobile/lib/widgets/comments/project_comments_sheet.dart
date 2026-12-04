@@ -6,6 +6,7 @@ import '../../models/comment.dart';
 import '../../services/api_service.dart';
 import '../../services/comment_service.dart';
 import '../../services/secure_storage_service.dart';
+import '../../services/session_recovery_service.dart';
 import '../../services/socket_service.dart';
 
 class ProjectCommentsSheet extends StatefulWidget {
@@ -57,9 +58,90 @@ class _ProjectCommentsSheetState extends State<ProjectCommentsSheet> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _saving = false;
-  late final SocketService _socketService;
+  late SocketService _socketService;
+  bool _isRecoveringSocket = false;
+  bool _socketRetryUsed = false;
   Timer? _refreshTimer;
   bool _refreshPending = false;
+
+  // Create a socket with a session-ended callback tied to this instance.
+  SocketService _createSocketService() {
+    late final SocketService service;
+    String? connectionToken;
+
+    service = SocketService(
+      getToken: () async {
+        connectionToken = await SecureStorageService.getToken();
+        return connectionToken;
+      },
+      onChanged: _onProjectChanged,
+      onSessionEnded: (code, message) {
+        if (!mounted || !identical(_socketService, service)) return;
+        unawaited(_recoverSocketSession(service, connectionToken, code, message));
+      },
+    );
+
+    return service;
+  }
+
+  // Recheck REST authentication before attempting a bounded socket retry.
+  Future<void> _recoverSocketSession(
+    SocketService source,
+    String? connectionToken,
+    String code,
+    String message,
+  ) async {
+    if (!mounted || _isRecoveringSocket) return;
+    _isRecoveringSocket = true;
+
+    try {
+      final currentToken = await SecureStorageService.getToken();
+      if (!mounted || !identical(_socketService, source)) return;
+      // Ignore delayed events from a previous account or token.
+      if (currentToken != connectionToken) return;
+
+      final result = await SessionRecoveryService.recover(
+        context: context,
+        code: code,
+        message: message,
+      );
+
+      if (!mounted || !identical(_socketService, source)) return;
+      if (result != SessionRecoveryResult.sessionValid ||
+          _socketRetryUsed) {
+        return;
+      }
+
+      final latestToken = await SecureStorageService.getToken();
+      if (!mounted || !identical(_socketService, source)) {
+        return;
+      }
+      if (latestToken == null || latestToken.trim().isEmpty ||
+          latestToken != connectionToken) {
+        return;
+      }
+
+      // Retry only once during this screen's lifetime. A subsequent
+      // rejection still triggers session recovery, but not another retry.
+      _socketRetryUsed = true;
+      source.dispose();
+      _socketService = _createSocketService();
+      // Release the recovery guard before starting the replacement socket.
+      _isRecoveringSocket = false;
+      unawaited(
+        _socketService.setProjects([widget.projectId]),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to recover the real-time connection.'),
+        ),
+      );
+    } finally {
+      _isRecoveringSocket = false;
+    }
+  }
 
   void _scheduleRefresh() {
     if (!mounted ||
@@ -99,10 +181,7 @@ class _ProjectCommentsSheetState extends State<ProjectCommentsSheet> {
   @override
   void initState() {
     super.initState();
-    _socketService = SocketService(
-      getToken: SecureStorageService.getToken,
-      onChanged: _onProjectChanged,
-    );
+    _socketService = _createSocketService();
     _controller.addListener(_scheduleRefresh);
     _focusNode.addListener(_scheduleRefresh);
     unawaited(_socketService.setProjects([widget.projectId]));
