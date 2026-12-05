@@ -1,0 +1,4 @@
+{
+  "typescript.tsdk": "backend/node_modules/typescript/lib",
+  "cmake.sourceDirectory": "D:/Projects/SkillSync/mobile/linux"
+}

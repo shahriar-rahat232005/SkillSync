@@ -74,6 +74,10 @@ model User {
   bookmarks     Bookmark[]
   likes         Like[]
   comments      Comment[]
+
+  // Rating relationships
+  ratingsGiven    Rating[] @relation("RatingsGiven")
+  ratingsReceived Rating[] @relation("RatingsReceived")
 }
 
 model Project {
@@ -95,6 +99,7 @@ model Project {
   bookmarks      Bookmark[]
   likes          Like[]
   comments       Comment[]
+  ratings        Rating[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -191,4 +196,27 @@ model Comment {
 
   @@index([userId])
   @@index([projectId, createdAt])
+}
+
+// Collaborator ratings.
+model Rating {
+  id     String  @id @default(cuid())
+  score  Int
+  review String? @db.VarChar(500)
+
+  reviewerId String
+  reviewer   User   @relation("RatingsGiven", fields: [reviewerId], references: [id], onDelete: Cascade)
+
+  recipientId String
+  recipient   User   @relation("RatingsReceived", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([reviewerId, recipientId, projectId])
+  @@index([recipientId, createdAt])
+  @@index([projectId])
 }

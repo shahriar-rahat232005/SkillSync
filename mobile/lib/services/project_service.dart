@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -27,10 +26,8 @@ class ProjectService {
     final queryParameters = <String, String>{
       'page': page.toString(),
       'limit': limit.toString(),
-      if (category != null && category.isNotEmpty)
-        'category': category,
-      if (search != null && search.trim().isNotEmpty)
-        'search': search.trim(),
+      if (category != null && category.isNotEmpty) 'category': category,
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
       if (selectedSkills != null && selectedSkills.isNotEmpty)
         'skills': selectedSkills.join(','),
       if (location != null && location.trim().isNotEmpty)
@@ -59,30 +56,27 @@ class ProjectService {
     }
 
     return projectsJson
-        .map(
-          (project) => Project.fromJson(
-            project as Map<String, dynamic>,
-          ),
-        )
+        .map((project) => Project.fromJson(project as Map<String, dynamic>))
         .toList();
   }
 
-  // Retrieve projects created by the logged-in user.
+  // Retrieve owned projects and optionally accepted collaborations.
   static Future<List<Project>> getMyProjects({
     int page = 1,
     int limit = 10,
+    bool includeCollaborations = false,
   }) async {
     final uri = Uri.parse('$_baseUrl/projects/my').replace(
       queryParameters: {
         'page': page.toString(),
         'limit': limit.toString(),
+        if (includeCollaborations) 'includeCollaborations': 'true',
       },
     );
 
-    final response = await http.get(
-      uri,
-      headers: await ApiService.getAuthHeaders(),
-    );
+    final response = await http
+        .get(uri, headers: await ApiService.getAuthHeaders())
+        .timeout(const Duration(seconds: 30));
 
     final data = _handleResponse(response);
     final responseData = data['data'];
@@ -98,12 +92,48 @@ class ProjectService {
     }
 
     return projectsJson
-        .map(
-          (project) => Project.fromJson(
-            project as Map<String, dynamic>,
-          ),
-        )
+        .map((project) => Project.fromJson(project as Map<String, dynamic>))
         .toList();
+  }
+
+  // Retrieve all owned and accepted projects across pages.
+  static Future<List<Project>> getAllMyProjects({
+    bool includeCollaborations = false,
+  }) async {
+    const pageSize = 50;
+    final projects = <Project>[];
+    final seenProjectIds = <String>{};
+
+    var page = 1;
+
+    while (true) {
+      final batch = await getMyProjects(
+        page: page,
+        limit: pageSize,
+        includeCollaborations: includeCollaborations,
+      );
+
+      var addedCount = 0;
+
+      for (final project in batch) {
+        if (seenProjectIds.add(project.id)) {
+          projects.add(project);
+          addedCount++;
+        }
+      }
+
+      if (batch.length < pageSize) {
+        break;
+      }
+
+      if (addedCount == 0) {
+        throw Exception('The server returned duplicate project pages.');
+      }
+
+      page++;
+    }
+
+    return projects;
   }
 
   // Retrieve details of a single project.
@@ -196,6 +226,43 @@ class ProjectService {
     return Project.fromJson(projectJson);
   }
 
+  // Update the lifecycle status of a project.
+  static Future<Project> updateProjectStatus({
+    required String projectId,
+    required String status,
+  }) async {
+    const allowedStatuses = {'IN_PROGRESS', 'COMPLETED', 'CANCELLED'};
+
+    if (!allowedStatuses.contains(status)) {
+      throw ArgumentError('Invalid project status.');
+    }
+
+    final response = await http
+        .patch(
+          Uri.parse(
+            '$_baseUrl/projects/${Uri.encodeComponent(projectId)}/status',
+          ),
+          headers: await ApiService.getAuthHeaders(),
+          body: jsonEncode({'status': status}),
+        )
+        .timeout(const Duration(seconds: 30));
+
+    final data = _handleResponse(response);
+    final responseData = data['data'];
+
+    if (responseData is! Map<String, dynamic>) {
+      throw Exception('Invalid project status response.');
+    }
+
+    final projectJson = responseData['project'];
+
+    if (projectJson is! Map<String, dynamic>) {
+      throw Exception('Updated project information was not received.');
+    }
+
+    return Project.fromJson(projectJson);
+  }
+
   // Delete an existing project.
   static Future<void> deleteProject(String projectId) async {
     final response = await http.delete(
@@ -207,19 +274,14 @@ class ProjectService {
   }
 
   // Handle API responses.
-  static Map<String, dynamic> _handleResponse(
-    http.Response response,
-  ) {
+  static Map<String, dynamic> _handleResponse(http.Response response) {
     final Map<String, dynamic> data =
         jsonDecode(response.body) as Map<String, dynamic>;
 
-    if (response.statusCode >= 200 &&
-        response.statusCode < 300) {
+    if (response.statusCode >= 200 && response.statusCode < 300) {
       return data;
     }
 
-    throw Exception(
-      data['message'] ?? 'Something went wrong',
-    );
+    throw Exception(data['message'] ?? 'Something went wrong');
   }
 }

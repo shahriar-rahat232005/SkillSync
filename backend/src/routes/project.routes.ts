@@ -1,5 +1,5 @@
-
 import { Router } from "express";
+import type { Prisma } from "../generated/prisma/client";
 import { ProjectCategory, ProjectStatus } from "../generated/prisma/enums";
 import { prisma } from "../lib/prisma";
 import {
@@ -10,6 +10,7 @@ import {
 import {
   createProjectSchema,
   updateProjectSchema,
+  updateProjectStatusSchema,
 } from "../validators/project.validator";
 
 const router = Router();
@@ -241,7 +242,7 @@ router.get(
   },
 );
 
-// Get projects created by the logged-in user.
+// Get owned projects and optionally accepted collaborations.
 router.get(
   "/my",
   authenticate,
@@ -254,9 +255,16 @@ router.get(
         Math.max(1, Number(req.query.limit) || 10),
       );
 
-      const where = {
-        ownerId: req.userId!,
-      };
+      const userId = req.userId!;
+      const includeCollaborations = req.query.includeCollaborations === "true";
+      const where: Prisma.ProjectWhereInput = includeCollaborations
+        ? {
+            OR: [
+              { ownerId: userId },
+              { joinRequests: { some: { userId, status: "ACCEPTED" } } },
+            ],
+          }
+        : { ownerId: userId };
 
       const projects = await prisma.project.findMany({
         where,
@@ -275,9 +283,7 @@ router.get(
             },
           },
         },
-        orderBy: {
-          createdAt: "desc",
-        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * limit,
         take: limit,
       });
@@ -361,6 +367,80 @@ router.get(
   },
 );
 
+// Lifecycle errors are returned without exposing database details.
+class ProjectLifecycleError extends Error {
+  constructor(public readonly statusCode: number, message: string) {
+    super(message);
+  }
+}
+
+// Serialize project mutations with join-request acceptance.
+async function lockProject(tx: Prisma.TransactionClient, projectId: string) {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM Project WHERE id = ${projectId} FOR UPDATE
+  `;
+  if (!rows.length) throw new ProjectLifecycleError(404, "Project not found");
+  const project = await tx.project.findUnique({ where: { id: projectId } });
+  if (!project) throw new ProjectLifecycleError(404, "Project not found");
+  return project;
+}
+
+// Change project status (owner only).
+router.patch(
+  "/:id/status",
+  authenticate,
+  requireVerifiedEmail,
+  async (req: AuthenticatedRequest, res) => {
+    const validation = updateProjectStatusSchema.safeParse(req.body);
+    if (!validation.success) {
+      res.status(400).json({ success: false, message: "Invalid project status" });
+      return;
+    }
+    try {
+      const project = await prisma.$transaction(async (tx) => {
+        const current = await lockProject(tx, req.params.id as string);
+        if (current.ownerId !== req.userId) {
+          throw new ProjectLifecycleError(403, "Only the project owner can change its status");
+        }
+        const next = validation.data.status;
+        if (next !== current.status) {
+          const allowed =
+            (current.status === ProjectStatus.OPEN &&
+              (next === ProjectStatus.IN_PROGRESS || next === ProjectStatus.CANCELLED)) ||
+            (current.status === ProjectStatus.IN_PROGRESS &&
+              (next === ProjectStatus.COMPLETED || next === ProjectStatus.CANCELLED));
+          if (!allowed) throw new ProjectLifecycleError(409, "Invalid project status transition");
+          if (next === ProjectStatus.IN_PROGRESS || next === ProjectStatus.COMPLETED) {
+            const count = await tx.joinRequest.count({
+              where: { projectId: current.id, status: "ACCEPTED" },
+            });
+            if (count === 0) throw new ProjectLifecycleError(409, "At least one accepted collaborator is required");
+          }
+          await tx.project.update({ where: { id: current.id }, data: { status: next } });
+          if (next === ProjectStatus.IN_PROGRESS || next === ProjectStatus.CANCELLED) {
+            await tx.joinRequest.updateMany({
+              where: { projectId: current.id, status: "PENDING" },
+              data: { status: "REJECTED" },
+            });
+          }
+        }
+        return tx.project.findUniqueOrThrow({
+          where: { id: current.id },
+          include: { owner: { select: { id: true, fullName: true, username: true } }, requiredSkills: true },
+        });
+      });
+      res.status(200).json({ success: true, message: "Project status updated successfully", data: { project } });
+    } catch (error) {
+      if (error instanceof ProjectLifecycleError) {
+        res.status(error.statusCode).json({ success: false, message: error.message });
+        return;
+      }
+      console.error("Update project status error:", error);
+      res.status(500).json({ success: false, message: "Unable to update project status" });
+    }
+  },
+);
+
 // Update a project.
 router.patch(
   "/:id",
@@ -379,26 +459,6 @@ router.patch(
         return;
       }
 
-      const existingProject = await prisma.project.findUnique({
-        where: { id: req.params.id as string },
-      });
-
-      if (!existingProject) {
-        res.status(404).json({
-          success: false,
-          message: "Project not found",
-        });
-        return;
-      }
-
-      if (existingProject.ownerId !== req.userId) {
-        res.status(403).json({
-          success: false,
-          message: "You are not authorized to update this project",
-        });
-        return;
-      }
-
       const { skills, deadline, ...projectFields } = validation.data;
 
       if (
@@ -413,6 +473,21 @@ router.patch(
       }
 
       const project = await prisma.$transaction(async (tx) => {
+        const existingProject = await lockProject(tx, req.params.id as string);
+        if (existingProject.ownerId !== req.userId) {
+          throw new ProjectLifecycleError(403, "You are not authorized to update this project");
+        }
+        if (existingProject.status === ProjectStatus.COMPLETED || existingProject.status === ProjectStatus.CANCELLED) {
+          throw new ProjectLifecycleError(409, "Closed projects cannot be edited");
+        }
+        if (projectFields.teamSize !== undefined) {
+          const accepted = await tx.joinRequest.count({
+            where: { projectId: existingProject.id, status: "ACCEPTED" },
+          });
+          if (projectFields.teamSize < accepted + 1) {
+            throw new ProjectLifecycleError(409, "Team size cannot be smaller than the current team");
+          }
+        }
         if (skills !== undefined) {
           await tx.projectSkill.deleteMany({
             where: { projectId: existingProject.id },
@@ -453,6 +528,10 @@ router.patch(
         data: { project },
       });
     } catch (error) {
+      if (error instanceof ProjectLifecycleError) {
+        res.status(error.statusCode).json({ success: false, message: error.message });
+        return;
+      }
       console.error("Update project error:", error);
 
       res.status(500).json({
@@ -470,28 +549,15 @@ router.delete(
   requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
-      const project = await prisma.project.findUnique({
-        where: { id: req.params.id as string },
-      });
-
-      if (!project) {
-        res.status(404).json({
-          success: false,
-          message: "Project not found",
-        });
-        return;
-      }
-
-      if (project.ownerId !== req.userId) {
-        res.status(403).json({
-          success: false,
-          message: "You are not authorized to delete this project",
-        });
-        return;
-      }
-
-      await prisma.project.delete({
-        where: { id: project.id },
+      await prisma.$transaction(async (tx) => {
+        const project = await lockProject(tx, req.params.id as string);
+        if (project.ownerId !== req.userId) {
+          throw new ProjectLifecycleError(403, "You are not authorized to delete this project");
+        }
+        if (project.status === ProjectStatus.COMPLETED) {
+          throw new ProjectLifecycleError(409, "Completed projects cannot be deleted");
+        }
+        await tx.project.delete({ where: { id: project.id } });
       });
 
       res.status(200).json({
@@ -499,6 +565,10 @@ router.delete(
         message: "Project deleted successfully",
       });
     } catch (error) {
+      if (error instanceof ProjectLifecycleError) {
+        res.status(error.statusCode).json({ success: false, message: error.message });
+        return;
+      }
       console.error("Delete project error:", error);
 
       res.status(500).json({

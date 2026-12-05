@@ -7,6 +7,7 @@ import joinRequestRoutes from "./routes/join-request.routes";
 import bookmarkRoutes from "./routes/bookmark.routes";
 import likeRoutes from "./routes/like.routes";
 import commentRoutes from "./routes/comment.routes";
+import ratingRoutes from "./routes/rating.routes";
 
 import { initializeSocket } from "./sockets/socket";
 
@@ -29,13 +30,14 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// Existing REST API routes.
+// REST API routes.
 app.use("/api/auth", authRoutes);
 app.use("/api/projects", projectRoutes);
 app.use("/api", joinRequestRoutes);
 app.use("/api", bookmarkRoutes);
 app.use("/api", likeRoutes);
 app.use("/api", commentRoutes);
+app.use("/api", ratingRoutes);
 
 // Start the shared HTTP server.
 httpServer.listen(PORT, () => {

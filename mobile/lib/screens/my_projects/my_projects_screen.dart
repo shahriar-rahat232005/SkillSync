@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../../models/project.dart';
@@ -15,6 +14,7 @@ class MyProjectsScreen extends StatefulWidget {
 class _MyProjectsScreenState extends State<MyProjectsScreen> {
   List<Project> _projects = [];
   bool _isLoading = true;
+  bool _isFetching = false;
   String? _errorMessage;
 
   @override
@@ -24,13 +24,18 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
   }
 
   Future<void> _loadMyProjects() async {
+    if (_isFetching) return;
+
     setState(() {
+      _isFetching = true;
       _isLoading = true;
       _errorMessage = null;
     });
 
     try {
-      final projects = await ProjectService.getMyProjects();
+      final projects = await ProjectService.getAllMyProjects(
+        includeCollaborations: true,
+      );
 
       if (!mounted) return;
 
@@ -45,19 +50,23 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
         _errorMessage = e.toString();
         _isLoading = false;
       });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isFetching = false;
+        });
+      }
     }
   }
 
   Future<void> _openProject(Project project) async {
     await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => ProjectDetailsScreen(project: project),
-      ),
+      MaterialPageRoute(builder: (_) => ProjectDetailsScreen(project: project)),
     );
 
     if (mounted) {
-      _loadMyProjects();
+      await _loadMyProjects();
     }
   }
 
@@ -65,12 +74,32 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
     switch (status.toUpperCase()) {
       case 'OPEN':
         return Colors.green;
-      case 'CLOSED':
-        return Colors.red;
+      case 'IN_PROGRESS':
+        return Colors.orange;
       case 'COMPLETED':
         return Colors.blue;
+      case 'CANCELLED':
+      case 'CLOSED':
+        return Colors.red;
       default:
-        return Colors.orange;
+        return Colors.grey;
+    }
+  }
+
+  String _statusLabel(String status) {
+    switch (status.toUpperCase()) {
+      case 'OPEN':
+        return 'Open';
+      case 'IN_PROGRESS':
+        return 'In Progress';
+      case 'COMPLETED':
+        return 'Completed';
+      case 'CANCELLED':
+        return 'Cancelled';
+      case 'CLOSED':
+        return 'Closed';
+      default:
+        return status;
     }
   }
 
@@ -80,9 +109,7 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
       elevation: 2,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: () => _openProject(project),
@@ -114,7 +141,7 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
-                      project.status,
+                      _statusLabel(project.status),
                       style: TextStyle(
                         color: statusColor,
                         fontSize: 11,
@@ -132,15 +159,32 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
                   fontWeight: FontWeight.w500,
                 ),
               ),
+              if (project.owner != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(Icons.person_outline, size: 17),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        'Owner: ${project.owner!.fullName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.grey.shade700,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 10),
               Text(
                 project.description,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.grey.shade700,
-                  height: 1.4,
-                ),
+                style: TextStyle(color: Colors.grey.shade700, height: 1.4),
               ),
               const SizedBox(height: 14),
               Wrap(
@@ -169,15 +213,11 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
                   Text('${project.joinRequestCount} requests'),
                 ],
               ),
-              if (project.location != null &&
-                  project.location!.isNotEmpty) ...[
+              if (project.location != null && project.location!.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    const Icon(
-                      Icons.location_on_outlined,
-                      size: 18,
-                    ),
+                    const Icon(Icons.location_on_outlined, size: 18),
                     const SizedBox(width: 5),
                     Expanded(
                       child: Text(
@@ -209,9 +249,7 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
 
   Widget _buildBody() {
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
+      return const Center(child: CircularProgressIndicator());
     }
 
     if (_errorMessage != null) {
@@ -221,24 +259,14 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
-                Icons.error_outline,
-                size: 48,
-                color: Colors.red,
-              ),
+              const Icon(Icons.error_outline, size: 48, color: Colors.red),
               const SizedBox(height: 12),
               const Text(
                 'Could not load your projects.',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
-              Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-              ),
+              Text(_errorMessage!, textAlign: TextAlign.center),
               const SizedBox(height: 16),
               ElevatedButton.icon(
                 onPressed: _loadMyProjects,
@@ -258,26 +286,22 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           children: const [
             SizedBox(height: 120),
-            Icon(
-              Icons.folder_open_outlined,
-              size: 70,
-              color: Colors.grey,
-            ),
+            Icon(Icons.folder_open_outlined, size: 70, color: Colors.grey),
             SizedBox(height: 16),
             Center(
               child: Text(
                 'No projects yet',
-                style: TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
               ),
             ),
             SizedBox(height: 8),
             Center(
-              child: Text(
-                'Projects you create will appear here.',
-                textAlign: TextAlign.center,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  'Projects you create or join will appear here.',
+                  textAlign: TextAlign.center,
+                ),
               ),
             ),
           ],
@@ -305,7 +329,7 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
         title: const Text('My Projects'),
         actions: [
           IconButton(
-            onPressed: _loadMyProjects,
+            onPressed: _isFetching ? null : _loadMyProjects,
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh projects',
           ),

@@ -1,8 +1,8 @@
-
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
 import 'edit_profile_screen.dart';
+import 'user_ratings_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -32,16 +32,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
         '${date.year}';
   }
 
-  Future<void> _editProfile(
-    Map<String, dynamic> user,
-  ) async {
+  Future<void> _editProfile(Map<String, dynamic> user) async {
     final updatedUser = await Navigator.push<Map<String, dynamic>>(
       context,
-      MaterialPageRoute(
-        builder: (context) => EditProfileScreen(
-          user: user,
-        ),
-      ),
+      MaterialPageRoute(builder: (context) => EditProfileScreen(user: user)),
     );
 
     if (!mounted) return;
@@ -69,9 +63,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         future: _profileFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(
-              child: CircularProgressIndicator(),
-            );
+            return const Center(child: CircularProgressIndicator());
           }
 
           if (snapshot.hasError) {
@@ -95,8 +87,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     FilledButton(
                       onPressed: () {
                         setState(() {
-                          _profileFuture =
-                              ApiService.getCurrentUser();
+                          _profileFuture = ApiService.getCurrentUser();
                         });
                       },
                       child: const Text('Try Again'),
@@ -109,26 +100,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
           final user = snapshot.data!;
 
-          final fullName =
-              user['fullName']?.toString() ?? 'User';
+          final userId = user['id']?.toString() ?? '';
 
-          final username =
-              user['username']?.toString() ?? '';
+          final fullName = user['fullName']?.toString() ?? 'User';
 
-          final email =
-              user['email']?.toString() ?? 'Not available';
+          final username = user['username']?.toString() ?? '';
 
-          final phone =
-              user['phone']?.toString() ?? 'Not provided';
+          final email = user['email']?.toString() ?? 'Not available';
 
-          final role =
-              user['role']?.toString() ?? 'User';
+          final phone = user['phone']?.toString() ?? 'Not provided';
 
-          final emailVerified =
-              user['isEmailVerified'] == true;
+          final role = user['role']?.toString() ?? 'User';
 
-          final phoneVerified =
-              user['isPhoneVerified'] == true;
+          final emailVerified = user['isEmailVerified'] == true;
+
+          final phoneVerified = user['isPhoneVerified'] == true;
 
           final createdAt = _formatDate(user['createdAt']);
 
@@ -141,6 +127,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               await _profileFuture;
             },
             child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(20),
               children: [
                 // Profile header.
@@ -154,12 +141,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     children: [
                       CircleAvatar(
                         radius: 48,
-                        backgroundColor:
-                            const Color(0xFFE8EDFF),
+                        backgroundColor: const Color(0xFFE8EDFF),
                         child: Text(
-                          fullName.isNotEmpty
-                              ? fullName[0].toUpperCase()
-                              : 'U',
+                          fullName.isNotEmpty ? fullName[0].toUpperCase() : 'U',
                           style: const TextStyle(
                             fontSize: 36,
                             fontWeight: FontWeight.bold,
@@ -214,14 +198,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           icon: const Icon(Icons.edit_outlined),
                           label: const Text('Edit Profile'),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor:
-                                const Color(0xFF3157D5),
-                            side: const BorderSide(
-                              color: Color(0xFF3157D5),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 13,
-                            ),
+                            foregroundColor: const Color(0xFF3157D5),
+                            side: const BorderSide(color: Color(0xFF3157D5)),
+                            padding: const EdgeInsets.symmetric(vertical: 13),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -232,15 +211,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
 
+                // Collaborator rating summary.
+                if (userId.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  RatingSummaryCard(key: ValueKey(userId), userId: userId),
+                ],
+
                 const SizedBox(height: 24),
 
                 // Personal information.
                 const Text(
                   'Personal Information',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                 ),
 
                 const SizedBox(height: 12),
@@ -274,10 +256,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 // Account information.
                 const Text(
                   'Account Information',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                 ),
 
                 const SizedBox(height: 12),
@@ -321,11 +300,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
       child: Row(
         children: [
-          Icon(
-            icon,
-            color: const Color(0xFF3157D5),
-            size: 23,
-          ),
+          Icon(icon, color: const Color(0xFF3157D5), size: 23),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -333,10 +308,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               children: [
                 Text(
                   label,
-                  style: TextStyle(
-                    color: Colors.grey.shade600,
-                    fontSize: 12,
-                  ),
+                  style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -368,19 +340,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
       child: Row(
         children: [
-          Icon(
-            icon,
-            color: const Color(0xFF3157D5),
-            size: 23,
-          ),
+          Icon(icon, color: const Color(0xFF3157D5), size: 23),
           const SizedBox(width: 14),
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
           ),
           Icon(

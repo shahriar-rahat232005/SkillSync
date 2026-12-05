@@ -1,4 +1,3 @@
-
 import { z } from "zod";
 
 export const projectCategorySchema = z.enum([
@@ -9,6 +8,13 @@ export const projectCategorySchema = z.enum([
   "CREATIVE",
   "TECHNICAL",
   "OTHER",
+]);
+
+export const projectStatusSchema = z.enum([
+  "OPEN",
+  "IN_PROGRESS",
+  "COMPLETED",
+  "CANCELLED",
 ]);
 
 export const createProjectSchema = z.object({
@@ -71,6 +77,17 @@ export const updateProjectSchema = createProjectSchema
   );
 
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
+
+// Validate a project status update.
+export const updateProjectStatusSchema = z
+  .object({
+    status: projectStatusSchema,
+  })
+  .strict();
+
+export type UpdateProjectStatusInput = z.infer<
+  typeof updateProjectStatusSchema
+>;
 
 // Validate a new join request.
 export const createJoinRequestSchema = z.object({

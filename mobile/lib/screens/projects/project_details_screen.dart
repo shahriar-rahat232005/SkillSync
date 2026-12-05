@@ -16,6 +16,9 @@ import '../../services/bookmark_service.dart';
 import '../../services/join_request_service.dart';
 import 'join_requests_screen.dart';
 import 'edit_project_screen.dart';
+import 'collaborator_rating_screen.dart';
+import '../../services/rating_service.dart';
+import '../../models/rating.dart';
 
 class ProjectDetailsScreen extends StatefulWidget {
   final Project project;
@@ -33,6 +36,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
   bool _isSubmitting = false;
   bool _isDeleting = false;
+  bool _isUpdatingStatus = false;
   bool _isOwner = false;
   bool _isCheckingOwner = true;
   bool _isBookmarked = false;
@@ -91,7 +95,9 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
       onChanged: _onProjectChanged,
       onSessionEnded: (code, message) {
         if (!mounted || !identical(_socketService, service)) return;
-        unawaited(_recoverSocketSession(service, connectionToken, code, message));
+        unawaited(
+          _recoverSocketSession(service, connectionToken, code, message),
+        );
       },
     );
 
@@ -122,7 +128,8 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
       if (!mounted || !identical(_socketService, source)) return;
       if (result != SessionRecoveryResult.sessionValid ||
-          _socketRetryUsed || _isDeleting) {
+          _socketRetryUsed ||
+          _isDeleting) {
         return;
       }
 
@@ -130,7 +137,8 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
       if (!mounted || !identical(_socketService, source) || _isDeleting) {
         return;
       }
-      if (latestToken == null || latestToken.trim().isEmpty ||
+      if (latestToken == null ||
+          latestToken.trim().isEmpty ||
           latestToken != connectionToken) {
         return;
       }
@@ -617,6 +625,110 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
     }
   }
 
+  // Confirm and apply an owner-only lifecycle transition.
+  Future<void> _changeProjectStatus(String status) async {
+    if (!_isOwner || _isUpdatingStatus || _isDeleting) return;
+    final current = project.status;
+    if (!((current == 'OPEN' && status == 'IN_PROGRESS') ||
+        (current == 'IN_PROGRESS' && status == 'COMPLETED') ||
+        ((current == 'OPEN' || current == 'IN_PROGRESS') &&
+            status == 'CANCELLED'))) {
+      return;
+    }
+
+    final action = status == 'IN_PROGRESS'
+        ? 'Start Project'
+        : status == 'COMPLETED'
+        ? 'Complete Project'
+        : 'Cancel Project';
+    final message = status == 'IN_PROGRESS'
+        ? 'Starting requires an accepted collaborator. Pending join requests will be rejected.'
+        : status == 'COMPLETED'
+        ? 'Collaborators will be able to rate each other. This project cannot be reopened.'
+        : 'Pending join requests will be rejected. This project cannot be reopened.';
+    setState(() => _isUpdatingStatus = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('$action?'),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Back'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Confirm'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      final updated = await ProjectService.updateProjectStatus(
+        projectId: project.id,
+        status: status,
+      );
+      if (!mounted) return;
+      setState(() => _project = updated);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Project status updated successfully.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+      // A timed-out request may still have succeeded on the server.
+      try {
+        final latest = await ProjectService.getProjectById(project.id);
+        if (mounted) setState(() => _project = latest);
+      } catch (_) {
+        // Keep the last known project if refresh fails.
+      }
+    } finally {
+      if (mounted) setState(() => _isUpdatingStatus = false);
+    }
+  }
+
+  Widget _buildStatusControls() {
+    final isOpen = project.status == 'OPEN';
+    final busy = _isUpdatingStatus || _isDeleting;
+    return _DetailsSection(
+      title: 'Project Lifecycle',
+      icon: Icons.flag_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_isUpdatingStatus) const LinearProgressIndicator(),
+          ElevatedButton.icon(
+            onPressed: busy
+                ? null
+                : () => _changeProjectStatus(
+                    isOpen ? 'IN_PROGRESS' : 'COMPLETED',
+                  ),
+            icon: Icon(isOpen ? Icons.play_arrow : Icons.check_circle_outline),
+            label: Text(isOpen ? 'Start Project' : 'Complete Project'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _primaryColor,
+              foregroundColor: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: busy ? null : () => _changeProjectStatus('CANCELLED'),
+            icon: const Icon(Icons.cancel_outlined),
+            label: const Text('Cancel Project'),
+            style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+          ),
+        ],
+      ),
+    );
+  }
+
   // Opens the Edit Project screen.
   Future<void> _openEditProject() async {
     final updatedProject = await Navigator.push<Project>(
@@ -944,14 +1056,25 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
             const SizedBox(height: 24),
 
+            if (project.status == 'COMPLETED') ...[
+              _CompletedRatingAction(
+                key: ValueKey(project.id),
+                project: project,
+              ),
+              const SizedBox(height: 12),
+            ],
             // Owner-only project management buttons.
-            if (_isOwner) ...[
+            if (_isOwner && (isOpen || project.status == 'IN_PROGRESS')) ...[
+              _buildStatusControls(),
+              const SizedBox(height: 12),
               // Edit Project button.
               SizedBox(
                 width: double.infinity,
                 height: 52,
                 child: OutlinedButton.icon(
-                  onPressed: _openEditProject,
+                  onPressed: _isUpdatingStatus || _isDeleting
+                      ? null
+                      : _openEditProject,
                   icon: const Icon(Icons.edit_outlined),
                   label: const Text(
                     'Edit Project',
@@ -974,7 +1097,9 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton.icon(
-                  onPressed: _openJoinRequests,
+                  onPressed: _isUpdatingStatus || _isDeleting
+                      ? null
+                      : _openJoinRequests,
                   icon: const Icon(Icons.manage_accounts_outlined),
                   label: const Text(
                     'Manage Join Requests',
@@ -997,7 +1122,9 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                 width: double.infinity,
                 height: 52,
                 child: OutlinedButton.icon(
-                  onPressed: _isDeleting ? null : _confirmDeleteProject,
+                  onPressed: _isDeleting || _isUpdatingStatus
+                      ? null
+                      : _confirmDeleteProject,
                   icon: _isDeleting
                       ? const SizedBox(
                           width: 20,
@@ -1256,6 +1383,65 @@ class _StatusBadge extends StatelessWidget {
           fontWeight: FontWeight.bold,
         ),
       ),
+    );
+  }
+}
+
+class _CompletedRatingAction extends StatefulWidget {
+  final Project project;
+  const _CompletedRatingAction({super.key, required this.project});
+  @override
+  State<_CompletedRatingAction> createState() => _CompletedRatingActionState();
+}
+
+class _CompletedRatingActionState extends State<_CompletedRatingAction> {
+  late Future<RatingCandidatesResult> _future;
+  @override
+  void initState() {
+    super.initState();
+    _future = RatingService.getRatingCandidates(projectId: widget.project.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<RatingCandidatesResult>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const LinearProgressIndicator();
+        }
+        if (snapshot.hasError) {
+          final error = snapshot.error.toString();
+          if (error.contains('You are not a collaborator')) {
+            return const SizedBox.shrink();
+          }
+          return OutlinedButton.icon(
+            onPressed: () => setState(() {
+              _future = RatingService.getRatingCandidates(
+                projectId: widget.project.id,
+              );
+            }),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Retry rating eligibility check'),
+          );
+        }
+        if (snapshot.data?.candidates.isNotEmpty != true) {
+          return const SizedBox.shrink();
+        }
+        return FilledButton.icon(
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CollaboratorRatingScreen(
+                projectId: widget.project.id,
+                projectTitle: widget.project.title,
+              ),
+            ),
+          ),
+          icon: const Icon(Icons.star_outline),
+          label: const Text('Rate Collaborators'),
+        );
+      },
     );
   }
 }
