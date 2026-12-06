@@ -1,4 +1,5 @@
 import express from "express";
+import cors from "cors";
 import { createServer } from "node:http";
 
 import authRoutes from "./routes/auth.routes";
@@ -8,11 +9,23 @@ import bookmarkRoutes from "./routes/bookmark.routes";
 import likeRoutes from "./routes/like.routes";
 import commentRoutes from "./routes/comment.routes";
 import ratingRoutes from "./routes/rating.routes";
+import chatRoutes from "./routes/chat.routes";
+import notificationRoutes from "./routes/notification.routes";
 
 import { initializeSocket } from "./sockets/socket";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+
+// Configure CORS for local web development.
+app.use(
+  cors({
+    origin: /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    credentials: true,
+  })
+);
 
 // Create a shared HTTP server.
 const httpServer = createServer(app);
@@ -38,6 +51,8 @@ app.use("/api", bookmarkRoutes);
 app.use("/api", likeRoutes);
 app.use("/api", commentRoutes);
 app.use("/api", ratingRoutes);
+app.use("/api", chatRoutes);
+app.use("/api", notificationRoutes);
 
 // Start the shared HTTP server.
 httpServer.listen(PORT, () => {

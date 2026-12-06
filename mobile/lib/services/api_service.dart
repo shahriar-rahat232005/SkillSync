@@ -1,3 +1,5 @@
+import '../core/config/api_config.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -6,7 +8,8 @@ import 'package:http/http.dart' as http;
 import 'secure_storage_service.dart';
 
 class ApiException implements Exception {
-  const ApiException(this.message, {
+  const ApiException(
+    this.message, {
     this.statusCode,
     this.code,
     this.retryAfterSeconds,
@@ -26,7 +29,7 @@ class ApiException implements Exception {
 class ApiService {
   // Android emulator uses 10.0.2.2 to access
   // the host computer's localhost.
-  static const String _baseUrl = 'http://10.0.2.2:3000/api';
+  static const String _baseUrl = ApiConfig.baseUrl;
 
   // Generate headers for authenticated API requests.
   static Future<Map<String, String>> getAuthHeaders() async {
@@ -218,21 +221,11 @@ class ApiService {
   }) async {
     final normalizedUsername = username.trim().toLowerCase();
 
-    final uri = Uri.parse(
-      '$_baseUrl/auth/check-username',
-    ).replace(
-      queryParameters: {
-        'username': normalizedUsername,
-      },
-    );
+    final uri = Uri.parse('$_baseUrl/auth/check-username')
+        .replace(queryParameters: {'username': normalizedUsername});
 
     final response = await _send(
-      () async => http.get(
-        uri,
-        headers: {
-          'Accept': 'application/json',
-        },
-      ),
+      () async => http.get(uri, headers: {'Accept': 'application/json'}),
       seconds: 10,
     );
 
@@ -251,8 +244,7 @@ class ApiService {
     final returnedUsername = responseData['username'];
     final available = responseData['available'];
 
-    if (returnedUsername != normalizedUsername ||
-        available is! bool) {
+    if (returnedUsername != normalizedUsername || available is! bool) {
       throw Exception('Invalid username availability information.');
     }
 
@@ -272,16 +264,13 @@ class ApiService {
     final response = await _send(
       () async => http.post(
         Uri.parse('$_baseUrl/auth/register'),
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'fullName': fullName.trim(),
           'username': username.trim().toLowerCase(),
           'email': email.trim().toLowerCase(),
           'password': password,
-          if (normalizedPhone != null &&
-              normalizedPhone.isNotEmpty)
+          if (normalizedPhone != null && normalizedPhone.isNotEmpty)
             'phone': normalizedPhone,
         }),
       ),
@@ -297,24 +286,18 @@ class ApiService {
     final responseData = data['data'];
 
     if (responseData is! Map<String, dynamic>) {
-      throw Exception(
-        'Invalid registration response from server.',
-      );
+      throw Exception('Invalid registration response from server.');
     }
 
     final token = responseData['token'];
     final user = responseData['user'];
 
     if (token is! String || token.trim().isEmpty) {
-      throw Exception(
-        'Authentication token was not received.',
-      );
+      throw Exception('Authentication token was not received.');
     }
 
     if (user is! Map<String, dynamic>) {
-      throw Exception(
-        'Registered user information was not received.',
-      );
+      throw Exception('Registered user information was not received.');
     }
 
     final registeredEmail = user['email'];
@@ -325,9 +308,7 @@ class ApiService {
         registeredEmail is! String ||
         registeredEmail.trim().isEmpty ||
         isEmailVerified is! bool) {
-      throw Exception(
-        'Invalid registered user information.',
-      );
+      throw Exception('Invalid registered user information.');
     }
 
     // Save the JWT for authenticated email verification.
@@ -344,9 +325,7 @@ class ApiService {
     final response = await _send(
       () async => http.post(
         Uri.parse('$_baseUrl/auth/login'),
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'identifier': identifier.trim().toLowerCase(),
           'password': password,
@@ -385,13 +364,10 @@ class ApiService {
   }
 
   // Request or resend an email verification OTP.
-  static Future<Map<String, dynamic>>
-      requestEmailVerification() async {
+  static Future<Map<String, dynamic>> requestEmailVerification() async {
     final response = await _send(
       () async => http.post(
-        Uri.parse(
-          '$_baseUrl/auth/request-email-verification',
-        ),
+        Uri.parse('$_baseUrl/auth/request-email-verification'),
         headers: await getAuthHeaders(),
         body: jsonEncode(<String, dynamic>{}),
       ),
@@ -401,57 +377,42 @@ class ApiService {
     final data = _handleResponse(response);
 
     if (data['success'] != true) {
-      throw Exception(
-        'Unable to send email verification code.',
-      );
+      throw Exception('Unable to send email verification code.');
     }
 
     final responseData = data['data'];
 
     if (responseData is! Map<String, dynamic>) {
-      throw Exception(
-        'Invalid email verification response.',
-      );
+      throw Exception('Invalid email verification response.');
     }
 
-    final expiresInSeconds =
-        responseData['expiresInSeconds'];
+    final expiresInSeconds = responseData['expiresInSeconds'];
 
-    final resendAfterSeconds =
-        responseData['resendAfterSeconds'];
+    final resendAfterSeconds = responseData['resendAfterSeconds'];
 
     if (expiresInSeconds is! int ||
         resendAfterSeconds is! int ||
         expiresInSeconds < 0 ||
         resendAfterSeconds < 0) {
-      throw Exception(
-        'Invalid email verification timing information.',
-      );
+      throw Exception('Invalid email verification timing information.');
     }
 
     return responseData;
   }
 
   // Verify the submitted email verification OTP.
-  static Future<bool> verifyEmail({
-    required String code,
-  }) async {
+  static Future<bool> verifyEmail({required String code}) async {
     final normalizedCode = code.trim();
 
-    if (!RegExp(r'^[0-9]{6}$')
-        .hasMatch(normalizedCode)) {
-      throw Exception(
-        'Verification code must contain exactly 6 digits.',
-      );
+    if (!RegExp(r'^[0-9]{6}$').hasMatch(normalizedCode)) {
+      throw Exception('Verification code must contain exactly 6 digits.');
     }
 
     final response = await _send(
       () async => http.post(
         Uri.parse('$_baseUrl/auth/verify-email'),
         headers: await getAuthHeaders(),
-        body: jsonEncode({
-          'code': normalizedCode,
-        }),
+        body: jsonEncode({'code': normalizedCode}),
       ),
       seconds: 15,
     );
@@ -459,41 +420,29 @@ class ApiService {
     final data = _handleResponse(response);
 
     if (data['success'] != true) {
-      throw Exception(
-        'Unable to verify email address.',
-      );
+      throw Exception('Unable to verify email address.');
     }
 
     final responseData = data['data'];
 
     if (responseData is! Map<String, dynamic>) {
-      throw Exception(
-        'Invalid email verification response.',
-      );
+      throw Exception('Invalid email verification response.');
     }
 
     if (responseData['isEmailVerified'] != true) {
-      throw Exception(
-        'Email verification was not confirmed.',
-      );
+      throw Exception('Email verification was not confirmed.');
     }
 
     return true;
   }
 
   // Request a password-reset code.
-  static Future<void> requestPasswordReset({
-    required String email,
-  }) async {
+  static Future<void> requestPasswordReset({required String email}) async {
     final response = await _send(
       () async => http.post(
         Uri.parse('$_baseUrl/auth/forgot-password'),
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'email': email.trim().toLowerCase(),
-        }),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email.trim().toLowerCase()}),
       ),
       seconds: 30,
     );
@@ -509,9 +458,7 @@ class ApiService {
     final response = await _send(
       () async => http.post(
         Uri.parse('$_baseUrl/auth/verify-reset-code'),
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'email': email.trim().toLowerCase(),
           'resetCode': resetCode.trim(),
@@ -532,9 +479,7 @@ class ApiService {
     final response = await _send(
       () async => http.post(
         Uri.parse('$_baseUrl/auth/reset-password'),
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'email': email.trim().toLowerCase(),
           'resetCode': resetCode.trim(),
@@ -569,8 +514,8 @@ class ApiService {
     final number = value is int
         ? value
         : value is String
-            ? int.tryParse(value)
-            : null;
+        ? int.tryParse(value)
+        : null;
     return number != null && number >= 0 ? number : null;
   }
 
@@ -600,18 +545,18 @@ class ApiService {
     final retryAfter = headerRetry == null
         ? bodyRetry
         : bodyRetry == null || headerRetry >= bodyRetry
-            ? headerRetry
-            : bodyRetry;
+        ? headerRetry
+        : bodyRetry;
     final message = data?['message'];
     final code = data?['code'];
     throw ApiException(
       message is String && message.trim().isNotEmpty
           ? message
           : status == 429
-              ? 'Too many requests. Please try again later.'
-              : status >= 500
-                  ? 'Server temporarily unavailable. Please try again later.'
-                  : 'Invalid or unsuccessful server response.',
+          ? 'Too many requests. Please try again later.'
+          : status >= 500
+          ? 'Server temporarily unavailable. Please try again later.'
+          : 'Invalid or unsuccessful server response.',
       statusCode: status,
       code: code is String ? code : null,
       retryAfterSeconds: retryAfter,

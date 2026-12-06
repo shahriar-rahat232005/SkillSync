@@ -1,3 +1,5 @@
+import '../core/config/api_config.dart';
+
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -6,7 +8,7 @@ import '../models/project.dart';
 import 'api_service.dart';
 
 class ProjectService {
-  static const String _baseUrl = 'http://10.0.2.2:3000/api';
+  static const String _baseUrl = ApiConfig.baseUrl;
 
   // Discover projects with optional search, category,
   // skills, and location filters.

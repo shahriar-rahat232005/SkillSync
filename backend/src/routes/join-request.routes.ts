@@ -12,6 +12,8 @@ import {
   updateJoinRequestSchema,
 } from "../validators/project.validator";
 
+import { createActivityNotification, publishActivityNotification } from "../services/notification.service";
+
 const router = Router();
 
 // 1. Submit a join request for a project.
@@ -76,7 +78,8 @@ router.post(
         return;
       }
 
-      const joinRequest = await prisma.joinRequest.create({
+      const { joinRequest, notification } = await prisma.$transaction(async (tx) => {
+      const joinRequest = await tx.joinRequest.create({
         data: {
           message: validation.data.message || null,
           projectId: project.id,
@@ -98,6 +101,15 @@ router.post(
           },
         },
       });
+
+      const notification = await createActivityNotification(tx, {
+        type: "JOIN_REQUEST", title: "New join request",
+        content: `${joinRequest.user.fullName} requested to join ${joinRequest.project.title}.`,
+        recipientId: project.ownerId, actorId: req.userId!, projectId,
+      });
+      return { joinRequest, notification };
+      });
+      publishActivityNotification(notification);
 
       res.status(201).json({
         success: true,
@@ -309,7 +321,13 @@ router.patch(
           },
         });
 
-        return { joinRequest: updatedRequest };
+        const notification = await createActivityNotification(tx, {
+          type: status === "ACCEPTED" ? "JOIN_REQUEST_ACCEPTED" : "JOIN_REQUEST_REJECTED",
+          title: status === "ACCEPTED" ? "Join request accepted" : "Join request rejected",
+          content: `Your request to join ${project.title} was ${status.toLowerCase()}.`,
+          recipientId: updatedRequest.userId, actorId: req.userId!, projectId,
+        });
+        return { joinRequest: updatedRequest, notification };
       });
 
       if ("error" in result) {
@@ -365,6 +383,7 @@ router.patch(
         }
       }
 
+      publishActivityNotification(result.notification ?? null);
       res.status(200).json({
         success: true,
         message:

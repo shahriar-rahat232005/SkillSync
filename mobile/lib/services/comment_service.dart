@@ -1,3 +1,5 @@
+import '../core/config/api_config.dart';
+
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -6,7 +8,7 @@ import '../models/comment.dart';
 import 'api_service.dart';
 
 class CommentService {
-  static const String _baseUrl = 'http://10.0.2.2:3000/api';
+  static const String _baseUrl = ApiConfig.baseUrl;
 
   // Create a comment on a project.
   static Future<Comment> createComment({
@@ -16,9 +18,7 @@ class CommentService {
     final response = await http.post(
       Uri.parse('$_baseUrl/projects/$projectId/comments'),
       headers: await ApiService.getAuthHeaders(),
-      body: jsonEncode({
-        'content': content.trim(),
-      }),
+      body: jsonEncode({'content': content.trim()}),
     );
 
     return _parseComment(response);
@@ -30,13 +30,8 @@ class CommentService {
     int page = 1,
     int limit = 10,
   }) async {
-    final uri = Uri.parse(
-      '$_baseUrl/projects/$projectId/comments',
-    ).replace(
-      queryParameters: {
-        'page': page.toString(),
-        'limit': limit.toString(),
-      },
+    final uri = Uri.parse('$_baseUrl/projects/$projectId/comments').replace(
+      queryParameters: {'page': page.toString(), 'limit': limit.toString()},
     );
 
     final response = await http.get(
@@ -56,13 +51,9 @@ class CommentService {
     required String content,
   }) async {
     final response = await http.patch(
-      Uri.parse(
-        '$_baseUrl/projects/$projectId/comments/$commentId',
-      ),
+      Uri.parse('$_baseUrl/projects/$projectId/comments/$commentId'),
       headers: await ApiService.getAuthHeaders(),
-      body: jsonEncode({
-        'content': content.trim(),
-      }),
+      body: jsonEncode({'content': content.trim()}),
     );
 
     return _parseComment(response);
@@ -74,9 +65,7 @@ class CommentService {
     required String commentId,
   }) async {
     final response = await http.delete(
-      Uri.parse(
-        '$_baseUrl/projects/$projectId/comments/$commentId',
-      ),
+      Uri.parse('$_baseUrl/projects/$projectId/comments/$commentId'),
       headers: await ApiService.getAuthHeaders(),
     );
 
@@ -103,9 +92,7 @@ class CommentService {
   }
 
   // Retrieve the data object from an API response.
-  static Map<String, dynamic> _getResponseData(
-    http.Response response,
-  ) {
+  static Map<String, dynamic> _getResponseData(http.Response response) {
     final data = _handleResponse(response);
     final responseData = data['data'];
 
@@ -117,19 +104,14 @@ class CommentService {
   }
 
   // Handle API responses.
-  static Map<String, dynamic> _handleResponse(
-    http.Response response,
-  ) {
+  static Map<String, dynamic> _handleResponse(http.Response response) {
     final Map<String, dynamic> data =
         jsonDecode(response.body) as Map<String, dynamic>;
 
-    if (response.statusCode >= 200 &&
-        response.statusCode < 300) {
+    if (response.statusCode >= 200 && response.statusCode < 300) {
       return data;
     }
 
-    throw Exception(
-      data['message'] ?? 'Something went wrong',
-    );
+    throw Exception(data['message'] ?? 'Something went wrong');
   }
 }

@@ -1,3 +1,4 @@
+import '../core/config/api_config.dart';
 
 import 'dart:convert';
 
@@ -7,16 +8,14 @@ import '../models/join_request.dart';
 import 'api_service.dart';
 
 class JoinRequestService {
-  static const String _baseUrl = 'http://10.0.2.2:3000/api';
+  static const String _baseUrl = ApiConfig.baseUrl;
 
   // Submit a join request.
   static Future<void> submitJoinRequest({
     required String projectId,
     String? message,
   }) async {
-    final uri = Uri.parse(
-      '$_baseUrl/projects/$projectId/join-requests',
-    );
+    final uri = Uri.parse('$_baseUrl/projects/$projectId/join-requests');
 
     final response = await http.post(
       uri,
@@ -34,9 +33,7 @@ class JoinRequestService {
   static Future<List<JoinRequest>> getProjectJoinRequests({
     required String projectId,
   }) async {
-    final uri = Uri.parse(
-      '$_baseUrl/projects/$projectId/join-requests',
-    );
+    final uri = Uri.parse('$_baseUrl/projects/$projectId/join-requests');
 
     final response = await http.get(
       uri,
@@ -49,11 +46,7 @@ class JoinRequestService {
         data['data']['joinRequests'] as List<dynamic>;
 
     return requests
-        .map(
-          (request) => JoinRequest.fromJson(
-            request as Map<String, dynamic>,
-          ),
-        )
+        .map((request) => JoinRequest.fromJson(request as Map<String, dynamic>))
         .toList();
   }
 
@@ -74,26 +67,19 @@ class JoinRequestService {
     final response = await http.patch(
       uri,
       headers: await ApiService.getAuthHeaders(),
-      body: jsonEncode({
-        'status': status,
-      }),
+      body: jsonEncode({'status': status}),
     );
 
     _handleResponse(response);
   }
 
   // Handle API responses.
-  static Map<String, dynamic> _handleResponse(
-    http.Response response,
-  ) {
+  static Map<String, dynamic> _handleResponse(http.Response response) {
     final Map<String, dynamic> data =
         jsonDecode(response.body) as Map<String, dynamic>;
 
-    if (response.statusCode < 200 ||
-        response.statusCode >= 300) {
-      throw Exception(
-        data['message'] ?? 'Something went wrong.',
-      );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(data['message'] ?? 'Something went wrong.');
     }
 
     return data;

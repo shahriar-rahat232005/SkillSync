@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import {
@@ -9,6 +8,11 @@ import {
 
 import { getIO } from "../sockets/socket";
 import { getProjectRoom } from "../sockets/project.socket";
+
+import {
+  createActivityNotification,
+  publishActivityNotification,
+} from "../services/notification.service";
 
 const router = Router();
 
@@ -37,7 +41,11 @@ router.post(
 
       const project = await prisma.project.findUnique({
         where: { id: projectId },
-        select: { id: true },
+        select: {
+          id: true,
+          ownerId: true,
+          title: true,
+        },
       });
 
       if (!project) {
@@ -48,8 +56,8 @@ router.post(
         return;
       }
 
-      const { like, totalLikes } = await prisma.$transaction(
-        async (tx) => {
+      const { like, totalLikes, notification } =
+        await prisma.$transaction(async (tx) => {
           const like = await tx.like.create({
             data: {
               userId,
@@ -61,12 +69,31 @@ router.post(
             where: { projectId },
           });
 
-          return { like, totalLikes };
-        },
-      );
+          const actor = await tx.user.findUniqueOrThrow({
+            where: { id: userId },
+            select: { fullName: true },
+          });
 
-      // Notify users after the database transaction succeeds.
+          const notification =
+            await createActivityNotification(tx, {
+              type: "PROJECT_LIKE",
+              title: "New project like",
+              content:
+                `${actor.fullName} liked your project ${project.title}.`,
+              recipientId: project.ownerId,
+              actorId: userId,
+              projectId,
+            });
+
+          return {
+            like,
+            totalLikes,
+            notification,
+          };
+        });
+
       emitLikeUpdate(projectId);
+      publishActivityNotification(notification);
 
       res.status(201).json({
         success: true,
@@ -95,7 +122,8 @@ router.post(
 
       res.status(500).json({
         success: false,
-        message: "An unexpected error occurred while liking the project",
+        message:
+          "An unexpected error occurred while liking the project",
       });
     }
   },
@@ -124,8 +152,8 @@ router.delete(
         return;
       }
 
-      const { result, totalLikes } = await prisma.$transaction(
-        async (tx) => {
+      const { result, totalLikes } =
+        await prisma.$transaction(async (tx) => {
           const result = await tx.like.deleteMany({
             where: {
               userId,
@@ -138,8 +166,7 @@ router.delete(
           });
 
           return { result, totalLikes };
-        },
-      );
+        });
 
       if (result.count === 0) {
         res.status(404).json({
@@ -149,7 +176,6 @@ router.delete(
         return;
       }
 
-      // Notify users after a successful unlike operation.
       emitLikeUpdate(projectId);
 
       res.status(200).json({
@@ -165,7 +191,8 @@ router.delete(
 
       res.status(500).json({
         success: false,
-        message: "An unexpected error occurred while unliking the project",
+        message:
+          "An unexpected error occurred while unliking the project",
       });
     }
   },
@@ -194,20 +221,21 @@ router.get(
         return;
       }
 
-      const [like, totalLikes] = await prisma.$transaction([
-        prisma.like.findUnique({
-          where: {
-            userId_projectId: {
-              userId,
-              projectId,
+      const [like, totalLikes] =
+        await prisma.$transaction([
+          prisma.like.findUnique({
+            where: {
+              userId_projectId: {
+                userId,
+                projectId,
+              },
             },
-          },
-        }),
+          }),
 
-        prisma.like.count({
-          where: { projectId },
-        }),
-      ]);
+          prisma.like.count({
+            where: { projectId },
+          }),
+        ]);
 
       res.status(200).json({
         success: true,
@@ -222,7 +250,8 @@ router.get(
 
       res.status(500).json({
         success: false,
-        message: "An unexpected error occurred while retrieving like status",
+        message:
+          "An unexpected error occurred while retrieving like status",
       });
     }
   },

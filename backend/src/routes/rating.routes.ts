@@ -15,6 +15,9 @@ import {
   checkRatingEligibility,
 } from "../utils/rating-eligibility";
 
+import { createActivityNotification, publishActivityNotification } from "../services/notification.service";
+import { emitRatingChanged } from "../sockets/chat.socket";
+
 const router = Router();
 
 const publicUserSelect = {
@@ -214,7 +217,8 @@ router.post(
         return;
       }
 
-      const rating = await prisma.rating.create({
+      const { rating, notification } = await prisma.$transaction(async (tx) => {
+      const rating = await tx.rating.create({
         data: {
           projectId,
           reviewerId,
@@ -225,6 +229,15 @@ router.post(
         include: ratingInclude,
       });
 
+      const notification = await createActivityNotification(tx, {
+        type: "NEW_RATING", title: "New collaborator rating",
+        content: `${rating.reviewer.fullName} rated you for ${rating.project.title}.`,
+        recipientId, actorId: reviewerId, projectId,
+      });
+      return { rating, notification };
+      });
+      publishActivityNotification(notification);
+      emitRatingChanged([reviewerId, recipientId], projectId, recipientId);
       res.status(201).json({
         success: true,
         message: "Rating submitted successfully",
@@ -337,6 +350,7 @@ router.patch(
         include: ratingInclude,
       });
 
+      emitRatingChanged([rating.reviewerId, rating.recipientId], rating.projectId, rating.recipientId);
       res.status(200).json({
         success: true,
         message: "Rating updated successfully",
@@ -375,6 +389,8 @@ router.delete(
         select: {
           id: true,
           reviewerId: true,
+          recipientId: true,
+          projectId: true,
         },
       });
 
@@ -409,6 +425,7 @@ router.delete(
         return;
       }
 
+      emitRatingChanged([rating.reviewerId, rating.recipientId], rating.projectId, rating.recipientId);
       res.status(200).json({
         success: true,
         message: "Rating deleted successfully",

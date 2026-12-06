@@ -1,3 +1,5 @@
+import '../core/config/api_config.dart';
+
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -6,7 +8,7 @@ import '../models/like.dart';
 import 'api_service.dart';
 
 class LikeService {
-  static const String _baseUrl = 'http://10.0.2.2:3000/api';
+  static const String _baseUrl = ApiConfig.baseUrl;
 
   // Like a project.
   static Future<LikeStatus> likeProject(String projectId) async {
@@ -51,19 +53,14 @@ class LikeService {
   }
 
   // Handle API responses.
-  static Map<String, dynamic> _handleResponse(
-    http.Response response,
-  ) {
+  static Map<String, dynamic> _handleResponse(http.Response response) {
     final Map<String, dynamic> data =
         jsonDecode(response.body) as Map<String, dynamic>;
 
-    if (response.statusCode >= 200 &&
-        response.statusCode < 300) {
+    if (response.statusCode >= 200 && response.statusCode < 300) {
       return data;
     }
 
-    throw Exception(
-      data['message'] ?? 'Something went wrong',
-    );
+    throw Exception(data['message'] ?? 'Something went wrong');
   }
 }

@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/rating.dart';
 import '../services/rating_service.dart';
+import '../services/socket_service.dart';
+import '../services/secure_storage_service.dart';
+import '../services/session_recovery_service.dart';
 
 class RatingSummaryCard extends StatefulWidget {
   final String userId;
@@ -15,10 +20,54 @@ class RatingSummaryCard extends StatefulWidget {
 class _RatingSummaryCardState extends State<RatingSummaryCard> {
   late Future<UserRatingsResult> _future;
 
+  late final SocketService _ratingSocket;
+  Timer? _ratingTimer;
+
+  void _connectRatings() {
+    _ratingSocket = SocketService(
+      getToken: SecureStorageService.getToken,
+      onChanged: (_, _, _) {},
+      onConnected: _scheduleRatingRefresh,
+      onRatingChanged: (projectId, recipientId) {
+        if (recipientId == widget.userId) _scheduleRatingRefresh();
+      },
+      onSessionEnded: (code, message) {
+        if (!mounted) return;
+        unawaited(_recoverRatingSession(code, message));
+      },
+    );
+    unawaited(_ratingSocket.connect());
+  }
+
+  Future<void> _recoverRatingSession(String code, String message) async {
+    await SessionRecoveryService.recover(
+      context: context,
+      code: code,
+      message: message,
+    );
+  }
+
+  void _scheduleRatingRefresh() {
+    if (!mounted) return;
+    _ratingTimer?.cancel();
+    _ratingTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      _refresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    _ratingTimer?.cancel();
+    _ratingSocket.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
     _future = _fetchRatings();
+    _connectRatings();
   }
 
   @override
@@ -155,14 +204,65 @@ class _UserRatingsScreenState extends State<UserRatingsScreen> {
   bool _isLoading = true;
   String? _errorMessage;
   int _requestedPage = 1;
+  int _requestVersion = 0;
+
+  late final SocketService _ratingSocket;
+  Timer? _ratingTimer;
+
+  void _connectRatings() {
+    _ratingSocket = SocketService(
+      getToken: SecureStorageService.getToken,
+      onChanged: (_, _, _) {},
+      onConnected: _scheduleRatingRefresh,
+      onRatingChanged: (projectId, recipientId) {
+        if (recipientId == widget.userId) _scheduleRatingRefresh();
+      },
+      onSessionEnded: (code, message) {
+        if (!mounted) return;
+        unawaited(_recoverRatingSession(code, message));
+      },
+    );
+    unawaited(_ratingSocket.connect());
+  }
+
+  Future<void> _recoverRatingSession(String code, String message) async {
+    await SessionRecoveryService.recover(
+      context: context,
+      code: code,
+      message: message,
+    );
+  }
+
+  void _scheduleRatingRefresh() {
+    if (!mounted) return;
+    _ratingTimer?.cancel();
+    _ratingTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      if (_isLoading) {
+        _scheduleRatingRefresh();
+        return;
+      }
+      unawaited(_loadRatings(_requestedPage));
+    });
+  }
+
+  @override
+  void dispose() {
+    _ratingTimer?.cancel();
+    _ratingSocket.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
-    _loadRatings(1);
+    _connectRatings();
+    unawaited(_loadRatings(1));
   }
 
   Future<void> _loadRatings(int page) async {
+    if (!mounted) return;
+    final request = ++_requestVersion;
     setState(() {
       _requestedPage = page;
       _isLoading = true;
@@ -184,19 +284,20 @@ class _UserRatingsScreenState extends State<UserRatingsScreen> {
         );
       }
 
-      if (!mounted) return;
+      if (!mounted || request != _requestVersion) return;
 
       setState(() {
         _result = result;
+        _requestedPage = result.pagination.currentPage;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || request != _requestVersion) return;
 
       setState(() {
         _errorMessage = error.toString();
       });
     } finally {
-      if (mounted) {
+      if (mounted && request == _requestVersion) {
         setState(() {
           _isLoading = false;
         });

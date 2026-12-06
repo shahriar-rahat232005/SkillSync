@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../app/routes.dart';
@@ -41,10 +40,7 @@ class SessionRecoveryService {
 
     // Capture the root navigator and messenger before
     // starting asynchronous authentication checks.
-    final navigator = Navigator.of(
-      context,
-      rootNavigator: true,
-    );
+    final navigator = Navigator.of(context, rootNavigator: true);
 
     final messenger = ScaffoldMessenger.maybeOf(context);
 
@@ -105,9 +101,7 @@ class SessionRecoveryService {
       if (email is! String ||
           email.trim().isEmpty ||
           isEmailVerified is! bool) {
-        throw const ApiException(
-          'Invalid session user information.',
-        );
+        throw const ApiException('Invalid session user information.');
       }
 
       // The user is authenticated but must verify their email.
@@ -125,8 +119,7 @@ class SessionRecoveryService {
           arguments: email,
         );
 
-        return SessionRecoveryResult
-            .emailVerificationRequired;
+        return SessionRecoveryResult.emailVerificationRequired;
       }
 
       // REST authentication remains valid.
@@ -147,11 +140,7 @@ class SessionRecoveryService {
     } on ApiException catch (error) {
       // Preserve the stored session when recovery fails
       // because of network or server problems.
-      _showMessage(
-        messenger,
-        error.message,
-        isError: true,
-      );
+      _showMessage(messenger, error.message, isError: true);
 
       return SessionRecoveryResult.recoveryFailed;
     } catch (_) {

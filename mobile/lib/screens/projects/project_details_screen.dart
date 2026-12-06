@@ -19,6 +19,8 @@ import 'edit_project_screen.dart';
 import 'collaborator_rating_screen.dart';
 import '../../services/rating_service.dart';
 import '../../models/rating.dart';
+import '../../services/chat_service.dart';
+import '../chat/chat_screen.dart';
 
 class ProjectDetailsScreen extends StatefulWidget {
   final Project project;
@@ -35,6 +37,8 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
   static const Color _mutedColor = Color(0xFF687386);
 
   bool _isSubmitting = false;
+  bool _isOpeningChat = false;
+  String? _currentUserId;
   bool _isDeleting = false;
   bool _isUpdatingStatus = false;
   bool _isOwner = false;
@@ -540,7 +544,9 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
       if (!mounted) return;
 
       setState(() {
-        _isOwner = currentUser['id'] == project.ownerId;
+        final id = currentUser['id'];
+        _currentUserId = id is String && id.isNotEmpty ? id : null;
+        _isOwner = _currentUserId == project.ownerId;
         _isCheckingOwner = false;
       });
     } catch (_) {
@@ -550,6 +556,52 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
         _isOwner = false;
         _isCheckingOwner = false;
       });
+    }
+  }
+
+  Future<void> _messageOwner() async {
+    final userId = _currentUserId;
+    if (userId == null ||
+        userId == project.ownerId ||
+        _isOpeningChat ||
+        _isDeleting) {
+      return;
+    }
+    setState(() => _isOpeningChat = true);
+    try {
+      final conversation = await ChatService.createConversation(
+        recipientId: project.ownerId,
+      );
+      if (!mounted) return;
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            conversation: conversation,
+            currentUserId: userId,
+            getToken: SecureStorageService.getToken,
+            onSessionEnded: (code, message) {
+              if (!mounted) return;
+              unawaited(
+                SessionRecoveryService.recover(
+                  context: context,
+                  code: code,
+                  message: message,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isOpeningChat = false);
     }
   }
 
@@ -1151,6 +1203,31 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                   ),
                 ),
               ),
+            ],
+
+            if (!_isCheckingOwner && !_isOwner && _currentUserId != null) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: OutlinedButton.icon(
+                  onPressed: _isOpeningChat || _isDeleting
+                      ? null
+                      : _messageOwner,
+                  icon: _isOpeningChat
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.chat_bubble_outline),
+                  label: Text(
+                    _isOpeningChat
+                        ? 'Opening chat...'
+                        : 'Message Project Owner',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
             ],
 
             // Applicant-only Request to Join button.

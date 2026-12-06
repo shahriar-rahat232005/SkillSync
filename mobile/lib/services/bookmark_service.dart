@@ -1,3 +1,4 @@
+import '../core/config/api_config.dart';
 
 import 'dart:convert';
 
@@ -7,7 +8,7 @@ import '../models/project.dart';
 import 'api_service.dart';
 
 class BookmarkService {
-  static const String _baseUrl = 'http://10.0.2.2:3000/api';
+  static const String _baseUrl = ApiConfig.baseUrl;
 
   // Bookmark a project.
   static Future<void> bookmarkProject(String projectId) async {
@@ -50,11 +51,7 @@ class BookmarkService {
     }
 
     return projectsJson
-        .map(
-          (project) => Project.fromJson(
-            project as Map<String, dynamic>,
-          ),
-        )
+        .map((project) => Project.fromJson(project as Map<String, dynamic>))
         .toList();
   }
 
@@ -82,19 +79,14 @@ class BookmarkService {
   }
 
   // Handle API responses.
-  static Map<String, dynamic> _handleResponse(
-    http.Response response,
-  ) {
+  static Map<String, dynamic> _handleResponse(http.Response response) {
     final Map<String, dynamic> data =
         jsonDecode(response.body) as Map<String, dynamic>;
 
-    if (response.statusCode >= 200 &&
-        response.statusCode < 300) {
+    if (response.statusCode >= 200 && response.statusCode < 300) {
       return data;
     }
 
-    throw Exception(
-      data['message'] ?? 'Something went wrong',
-    );
+    throw Exception(data['message'] ?? 'Something went wrong');
   }
 }

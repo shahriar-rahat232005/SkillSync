@@ -13,6 +13,8 @@ import {
   updateProjectStatusSchema,
 } from "../validators/project.validator";
 
+import { createActivityNotification, publishActivityNotification } from "../services/notification.service";
+
 const router = Router();
 
 // Create a new project.
@@ -397,7 +399,8 @@ router.patch(
       return;
     }
     try {
-      const project = await prisma.$transaction(async (tx) => {
+      const { project, notifications } = await prisma.$transaction(async (tx) => {
+        const notifications: Awaited<ReturnType<typeof createActivityNotification>>[] = [];
         const current = await lockProject(tx, req.params.id as string);
         if (current.ownerId !== req.userId) {
           throw new ProjectLifecycleError(403, "Only the project owner can change its status");
@@ -416,19 +419,41 @@ router.patch(
             });
             if (count === 0) throw new ProjectLifecycleError(409, "At least one accepted collaborator is required");
           }
+          const members = await tx.joinRequest.findMany({
+            where: { projectId: current.id, status: "ACCEPTED" }, select: { userId: true },
+          });
+          for (const member of members) {
+            notifications.push(await createActivityNotification(tx, {
+              type: "PROJECT_STATUS_CHANGED", title: "Project status changed",
+              content: `${current.title} is now ${next.toLowerCase().replaceAll("_", " ")}.`,
+              recipientId: member.userId, actorId: current.ownerId, projectId: current.id,
+            }));
+          }
           await tx.project.update({ where: { id: current.id }, data: { status: next } });
           if (next === ProjectStatus.IN_PROGRESS || next === ProjectStatus.CANCELLED) {
+            const pending = await tx.joinRequest.findMany({
+              where: { projectId: current.id, status: "PENDING" }, select: { userId: true },
+            });
+            for (const request of pending) {
+              notifications.push(await createActivityNotification(tx, {
+                type: "JOIN_REQUEST_REJECTED", title: "Join request closed",
+                content: `Your request to join ${current.title} was rejected because the project is no longer open.`,
+                recipientId: request.userId, actorId: current.ownerId, projectId: current.id,
+              }));
+            }
             await tx.joinRequest.updateMany({
               where: { projectId: current.id, status: "PENDING" },
               data: { status: "REJECTED" },
             });
           }
         }
-        return tx.project.findUniqueOrThrow({
+        const project = await tx.project.findUniqueOrThrow({
           where: { id: current.id },
           include: { owner: { select: { id: true, fullName: true, username: true } }, requiredSkills: true },
         });
+        return { project, notifications };
       });
+      notifications.forEach(publishActivityNotification);
       res.status(200).json({ success: true, message: "Project status updated successfully", data: { project } });
     } catch (error) {
       if (error instanceof ProjectLifecycleError) {

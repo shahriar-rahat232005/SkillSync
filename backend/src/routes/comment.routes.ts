@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import {
@@ -15,6 +14,11 @@ import {
 
 import { getIO } from "../sockets/socket";
 import { getProjectRoom } from "../sockets/project.socket";
+
+import {
+  createActivityNotification,
+  publishActivityNotification,
+} from "../services/notification.service";
 
 const router = Router();
 
@@ -48,7 +52,8 @@ router.post(
       const projectId = req.params.id as string;
       const userId = req.userId!;
 
-      const validation = createCommentSchema.safeParse(req.body);
+      const validation =
+        createCommentSchema.safeParse(req.body);
 
       if (!validation.success) {
         res.status(400).json({
@@ -62,7 +67,11 @@ router.post(
 
       const project = await prisma.project.findUnique({
         where: { id: projectId },
-        select: { id: true },
+        select: {
+          id: true,
+          ownerId: true,
+          title: true,
+        },
       });
 
       if (!project) {
@@ -73,7 +82,7 @@ router.post(
         return;
       }
 
-      const { comment, totalComments } =
+      const { comment, totalComments, notification } =
         await prisma.$transaction(async (tx) => {
           const comment = await tx.comment.create({
             data: {
@@ -92,11 +101,26 @@ router.post(
             where: { projectId },
           });
 
-          return { comment, totalComments };
+          const notification =
+            await createActivityNotification(tx, {
+              type: "PROJECT_COMMENT",
+              title: "New project comment",
+              content:
+                `${comment.user.fullName} commented on your project ${project.title}.`,
+              recipientId: project.ownerId,
+              actorId: userId,
+              projectId,
+            });
+
+          return {
+            comment,
+            totalComments,
+            notification,
+          };
         });
 
-      // Notify users after successful comment creation.
       emitCommentUpdate(projectId);
+      publishActivityNotification(notification);
 
       res.status(201).json({
         success: true,
@@ -127,9 +151,8 @@ router.get(
     try {
       const projectId = req.params.id as string;
 
-      const validation = commentPaginationSchema.safeParse(
-        req.query,
-      );
+      const validation =
+        commentPaginationSchema.safeParse(req.query);
 
       if (!validation.success) {
         res.status(400).json({
@@ -221,9 +244,8 @@ router.patch(
       const commentId = req.params.commentId as string;
       const userId = req.userId!;
 
-      const validation = updateCommentSchema.safeParse(
-        req.body,
-      );
+      const validation =
+        updateCommentSchema.safeParse(req.body);
 
       if (!validation.success) {
         res.status(400).json({
@@ -235,12 +257,13 @@ router.patch(
         return;
       }
 
-      const existingComment = await prisma.comment.findFirst({
-        where: {
-          id: commentId,
-          projectId,
-        },
-      });
+      const existingComment =
+        await prisma.comment.findFirst({
+          where: {
+            id: commentId,
+            projectId,
+          },
+        });
 
       if (!existingComment) {
         res.status(404).json({
@@ -274,7 +297,6 @@ router.patch(
         },
       });
 
-      // Notify users after successful comment editing.
       emitCommentUpdate(projectId);
 
       res.status(200).json({
@@ -320,12 +342,13 @@ router.delete(
       const commentId = req.params.commentId as string;
       const userId = req.userId!;
 
-      const existingComment = await prisma.comment.findFirst({
-        where: {
-          id: commentId,
-          projectId,
-        },
-      });
+      const existingComment =
+        await prisma.comment.findFirst({
+          where: {
+            id: commentId,
+            projectId,
+          },
+        });
 
       if (!existingComment) {
         res.status(404).json({
@@ -343,8 +366,8 @@ router.delete(
         return;
       }
 
-      const totalComments = await prisma.$transaction(
-        async (tx) => {
+      const totalComments =
+        await prisma.$transaction(async (tx) => {
           await tx.comment.delete({
             where: {
               id: commentId,
@@ -356,10 +379,8 @@ router.delete(
           return tx.comment.count({
             where: { projectId },
           });
-        },
-      );
+        });
 
-      // Notify users after successful comment deletion.
       emitCommentUpdate(projectId);
 
       res.status(200).json({

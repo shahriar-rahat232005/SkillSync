@@ -1,12 +1,314 @@
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../core/constants/app_constants.dart';
+import '../models/conversation.dart';
+import '../models/notification.dart';
+import '../services/api_service.dart';
+import '../services/chat_service.dart';
+import '../services/notification_service.dart';
+import '../services/secure_storage_service.dart';
+import '../services/session_recovery_service.dart';
+import '../services/socket_service.dart';
+import 'chat/chat_screen.dart';
+import 'chat/conversations_screen.dart';
+import 'notifications/notifications_screen.dart';
 import 'my_projects/my_projects_screen.dart';
 import 'projects/create_project_screen.dart';
+import 'projects/project_details_screen.dart';
+import 'projects/join_requests_screen.dart';
+import 'user_ratings_screen.dart';
+import '../services/project_service.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  SocketService? _socket;
+  Timer? _refreshTimer;
+  int _messageCount = 0;
+  int _notificationCount = 0;
+  bool _refreshing = false;
+  bool _refreshPending = false;
+  bool _opening = false;
+  bool _recovering = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startSocket();
+    unawaited(_refreshCounts());
+  }
+
+  void _startSocket() {
+    _socket?.dispose();
+    _socket = SocketService(
+      getToken: SecureStorageService.getToken,
+      onChanged: (_, _, _) {},
+      onConnected: _scheduleRefresh,
+      onConversationChanged: (_) => _scheduleRefresh(),
+      onNewMessage: (_, _) => _scheduleRefresh(),
+      onMessagesRead: (_, _, _, _) => _scheduleRefresh(),
+      onNewNotification: (_) => _scheduleRefresh(),
+      onNotificationChanged: _scheduleRefresh,
+      onSessionEnded: _onSessionEnded,
+    );
+    unawaited(_socket!.connect());
+  }
+
+  void _onSessionEnded(String code, String message) {
+    if (!mounted || _recovering) return;
+    unawaited(_recoverSession(code, message));
+  }
+
+  Future<void> _recoverSession(String code, String message) async {
+    _recovering = true;
+    try {
+      final result = await SessionRecoveryService.recover(
+        context: context,
+        code: code,
+        message: message,
+      );
+      if (!mounted) return;
+      if (result == SessionRecoveryResult.sessionValid) {
+        // Retry on the next foreground transition or feature opening.
+        _socket?.dispose();
+        _socket = null;
+      }
+    } finally {
+      _recovering = false;
+    }
+  }
+
+  void _ensureSocket() {
+    if (_recovering) return;
+    if (_socket == null) {
+      _startSocket();
+    } else {
+      unawaited(_socket!.connect());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _ensureSocket();
+      _scheduleRefresh();
+    }
+  }
+
+  void _scheduleRefresh() {
+    if (!mounted) return;
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer(const Duration(milliseconds: 250), () {
+      unawaited(_refreshCounts());
+    });
+  }
+
+  Future<void> _refreshCounts() async {
+    if (!mounted) return;
+    if (_refreshing) {
+      _refreshPending = true;
+      return;
+    }
+    _refreshing = true;
+    try {
+      final counts = await Future.wait<int>([
+        ChatService.getUnreadCount(),
+        NotificationService.getUnreadCount(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _messageCount = counts[0];
+        _notificationCount = counts[1];
+      });
+    } catch (error) {
+      debugPrint('Unable to refresh unread counts: $error');
+    } finally {
+      _refreshing = false;
+      if (mounted && _refreshPending) {
+        _refreshPending = false;
+        _scheduleRefresh();
+      }
+    }
+  }
+
+  Future<String> _currentUserId() async {
+    final user = await ApiService.getCurrentUser();
+    final id = user['id'];
+    if (id is! String || id.isEmpty) {
+      throw Exception('Unable to identify the current user.');
+    }
+    return id;
+  }
+
+  void _showError(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+    );
+  }
+
+  Future<void> _openChat(
+    BuildContext routeContext,
+    Conversation conversation,
+    String userId,
+  ) async {
+    if (!routeContext.mounted) return;
+    await Navigator.push<void>(
+      routeContext,
+      MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          conversation: conversation,
+          currentUserId: userId,
+          getToken: SecureStorageService.getToken,
+          onSessionEnded: _onSessionEnded,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openMessages() async {
+    if (_opening) return;
+    _opening = true;
+    try {
+      _ensureSocket();
+      final userId = await _currentUserId();
+      if (!mounted) return;
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ConversationsScreen(
+            currentUserId: userId,
+            getToken: SecureStorageService.getToken,
+            onSessionEnded: _onSessionEnded,
+            onOpenConversation: (routeContext, conversation) =>
+                _openChat(routeContext, conversation, userId),
+          ),
+        ),
+      );
+    } catch (error) {
+      _showError(error);
+    } finally {
+      _opening = false;
+      _scheduleRefresh();
+    }
+  }
+
+  Future<void> _openNotificationDestination(
+    BuildContext routeContext,
+    AppNotification notification,
+  ) async {
+    final conversationId = notification.conversationId;
+    if (notification.type == AppNotificationType.newMessage &&
+        conversationId != null) {
+      final userId = await _currentUserId();
+      final result = await ChatService.getMessages(
+        conversationId: conversationId,
+        limit: 1,
+      );
+      if (!routeContext.mounted) return;
+      await _openChat(routeContext, result.conversation, userId);
+      return;
+    }
+    if (notification.type == AppNotificationType.newRating) {
+      final userId = await _currentUserId();
+      if (!routeContext.mounted) return;
+      await Navigator.push<void>(
+        routeContext,
+        MaterialPageRoute(builder: (_) => UserRatingsScreen(userId: userId)),
+      );
+      return;
+    }
+    final projectId = notification.projectId;
+    if (projectId != null &&
+        notification.type != AppNotificationType.newMessage) {
+      final project = await ProjectService.getProjectById(projectId);
+      if (!routeContext.mounted) return;
+      if (notification.type == AppNotificationType.joinRequest) {
+        final userId = await _currentUserId();
+        if (!routeContext.mounted) return;
+        if (project.ownerId == userId) {
+          await Navigator.push<void>(
+            routeContext,
+            MaterialPageRoute(
+              builder: (_) => JoinRequestsScreen(
+                projectId: project.id,
+                projectTitle: project.title,
+              ),
+            ),
+          );
+          return;
+        }
+      }
+      await Navigator.push(
+        routeContext,
+        MaterialPageRoute(
+          builder: (_) => ProjectDetailsScreen(project: project),
+        ),
+      );
+      return;
+    }
+    if (!routeContext.mounted) return;
+    await showDialog<void>(
+      context: routeContext,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(notification.title),
+        content: Text(notification.content),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openNotifications() async {
+    if (_opening) return;
+    _opening = true;
+    try {
+      _ensureSocket();
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => NotificationsScreen(
+            getToken: SecureStorageService.getToken,
+            onSessionEnded: _onSessionEnded,
+            onOpenNotification: _openNotificationDestination,
+          ),
+        ),
+      );
+    } catch (error) {
+      _showError(error);
+    } finally {
+      _opening = false;
+      _scheduleRefresh();
+    }
+  }
+
+  Widget _unreadIcon(IconData icon, int count) {
+    return Badge(
+      isLabelVisible: count > 0,
+      label: Text(count > 99 ? '99+' : '$count'),
+      child: Icon(icon),
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refreshTimer?.cancel();
+    _socket?.dispose();
+    super.dispose();
+  }
 
   static const Color _primaryColor = Color(0xFF3157D5);
   static const Color _textColor = Color(0xFF172033);
@@ -24,9 +326,7 @@ class HomeScreen extends StatelessWidget {
   void _openCreateProject(BuildContext context) {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => const CreateProjectScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const CreateProjectScreen()),
     );
   }
 
@@ -62,18 +362,18 @@ class HomeScreen extends StatelessWidget {
           ],
         ),
         actions: [
-  IconButton(
-    tooltip: 'Saved Projects',
-    onPressed: () {
-      Navigator.pushNamed(context, '/saved-projects');
-    },
-    icon: const Icon(
-      Icons.bookmark_outline_rounded,
-      color: _primaryColor,
-    ),
-  ),
-  IconButton(
-    tooltip: 'Account',
+          IconButton(
+            tooltip: 'Saved Projects',
+            onPressed: () {
+              Navigator.pushNamed(context, '/saved-projects');
+            },
+            icon: const Icon(
+              Icons.bookmark_outline_rounded,
+              color: _primaryColor,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Account',
             onPressed: () {
               Navigator.pushNamed(context, '/auth-welcome');
             },
@@ -81,9 +381,11 @@ class HomeScreen extends StatelessWidget {
           ),
           IconButton(
             tooltip: 'Notifications',
-            onPressed: () =>
-                _showComingSoon(context, 'Notifications'),
-            icon: const Icon(Icons.notifications_none_rounded),
+            onPressed: _openNotifications,
+            icon: _unreadIcon(
+              Icons.notifications_none_rounded,
+              _notificationCount,
+            ),
           ),
           const SizedBox(width: 8),
         ],
@@ -117,11 +419,7 @@ class HomeScreen extends StatelessWidget {
               const Text(
                 'Find the right people, share your ideas, '
                 'and turn your plans into real projects.',
-                style: TextStyle(
-                  fontSize: 15,
-                  height: 1.6,
-                  color: _mutedColor,
-                ),
+                style: TextStyle(fontSize: 15, height: 1.6, color: _mutedColor),
               ),
               const SizedBox(height: 24),
 
@@ -131,36 +429,25 @@ class HomeScreen extends StatelessWidget {
                 onTap: () => _showComingSoon(context, 'Search'),
                 decoration: InputDecoration(
                   hintText: 'Search projects, skills, people...',
-                  hintStyle: const TextStyle(
-                    color: _mutedColor,
-                    fontSize: 13,
-                  ),
+                  hintStyle: const TextStyle(color: _mutedColor, fontSize: 13),
                   prefixIcon: const Icon(
                     Icons.search_rounded,
                     color: _mutedColor,
                   ),
                   filled: true,
                   fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(
-                    vertical: 16,
-                  ),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 16),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(16),
-                    borderSide: const BorderSide(
-                      color: Color(0xFFE4E8F0),
-                    ),
+                    borderSide: const BorderSide(color: Color(0xFFE4E8F0)),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(16),
-                    borderSide: const BorderSide(
-                      color: Color(0xFFE4E8F0),
-                    ),
+                    borderSide: const BorderSide(color: Color(0xFFE4E8F0)),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(16),
-                    borderSide: const BorderSide(
-                      color: _primaryColor,
-                    ),
+                    borderSide: const BorderSide(color: _primaryColor),
                   ),
                 ),
               ),
@@ -186,25 +473,18 @@ class HomeScreen extends StatelessWidget {
                 backgroundColor: const Color(0xFF3157D5),
                 iconBackgroundColor: Colors.white24,
                 onTap: () {
-                  Navigator.pushNamed(
-                    context,
-                    '/discover-projects',
-                  );
+                  Navigator.pushNamed(context, '/discover-projects');
                 },
               ),
               const SizedBox(height: 14),
               _FeatureCard(
                 icon: Icons.people_alt_rounded,
                 title: 'Find Collaborators',
-                description:
-                    'Meet people who share your interests and goals.',
+                description: 'Meet people who share your interests and goals.',
                 buttonLabel: 'Find teammates',
                 backgroundColor: const Color(0xFF172B4D),
                 iconBackgroundColor: Colors.white24,
-                onTap: () => _showComingSoon(
-                  context,
-                  'Partner discovery',
-                ),
+                onTap: () => _showComingSoon(context, 'Partner discovery'),
               ),
               const SizedBox(height: 28),
 
@@ -220,10 +500,7 @@ class HomeScreen extends StatelessWidget {
               const SizedBox(height: 8),
               const Text(
                 'Find your community and start collaborating.',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: _mutedColor,
-                ),
+                style: TextStyle(fontSize: 13, color: _mutedColor),
               ),
               const SizedBox(height: 16),
 
@@ -234,34 +511,24 @@ class HomeScreen extends StatelessWidget {
                   _CategoryChip(
                     icon: Icons.code_rounded,
                     label: 'Programming',
-                    onTap: () => _showComingSoon(
-                      context,
-                      'Programming projects',
-                    ),
+                    onTap: () =>
+                        _showComingSoon(context, 'Programming projects'),
                   ),
                   _CategoryChip(
                     icon: Icons.science_rounded,
                     label: 'Research',
-                    onTap: () => _showComingSoon(
-                      context,
-                      'Research projects',
-                    ),
+                    onTap: () => _showComingSoon(context, 'Research projects'),
                   ),
                   _CategoryChip(
                     icon: Icons.phone_android_rounded,
                     label: 'App Development',
-                    onTap: () => _showComingSoon(
-                      context,
-                      'App development projects',
-                    ),
+                    onTap: () =>
+                        _showComingSoon(context, 'App development projects'),
                   ),
                   _CategoryChip(
                     icon: Icons.lightbulb_outline_rounded,
                     label: 'Startups',
-                    onTap: () => _showComingSoon(
-                      context,
-                      'Startup projects',
-                    ),
+                    onTap: () => _showComingSoon(context, 'Startup projects'),
                   ),
                   _CategoryChip(
                     icon: Icons.memory_rounded,
@@ -319,9 +586,7 @@ class HomeScreen extends StatelessWidget {
                         label: const Text('Create a project'),
                         style: FilledButton.styleFrom(
                           backgroundColor: _primaryColor,
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 14,
-                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
@@ -346,10 +611,7 @@ class HomeScreen extends StatelessWidget {
 
           // Open Project Discovery.
           if (index == 1) {
-            Navigator.pushNamed(
-              context,
-              '/discover-projects',
-            );
+            Navigator.pushNamed(context, '/discover-projects');
             return;
           }
 
@@ -357,9 +619,7 @@ class HomeScreen extends StatelessWidget {
           if (index == 2) {
             Navigator.push(
               context,
-              MaterialPageRoute(
-                builder: (_) => const MyProjectsScreen(),
-              ),
+              MaterialPageRoute(builder: (_) => const MyProjectsScreen()),
             );
             return;
           }
@@ -376,40 +636,32 @@ class HomeScreen extends StatelessWidget {
             return;
           }
 
-          // Other features are not implemented yet.
-          final sections = [
-            'Home',
-            'Discover',
-            'My Projects',
-            'Create',
-            'Messages',
-            'Profile',
-          ];
-
-          _showComingSoon(context, sections[index]);
+          if (index == 4) {
+            unawaited(_openMessages());
+          }
         },
-        items: const [
-          BottomNavigationBarItem(
+        items: [
+          const BottomNavigationBarItem(
             icon: Icon(Icons.home_rounded),
             label: 'Home',
           ),
-          BottomNavigationBarItem(
+          const BottomNavigationBarItem(
             icon: Icon(Icons.explore_outlined),
             label: 'Discover',
           ),
-          BottomNavigationBarItem(
+          const BottomNavigationBarItem(
             icon: Icon(Icons.folder_outlined),
             label: 'My Projects',
           ),
-          BottomNavigationBarItem(
+          const BottomNavigationBarItem(
             icon: Icon(Icons.add_box_outlined),
             label: 'Create',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.chat_bubble_outline_rounded),
+            icon: _unreadIcon(Icons.chat_bubble_outline_rounded, _messageCount),
             label: 'Messages',
           ),
-          BottomNavigationBarItem(
+          const BottomNavigationBarItem(
             icon: Icon(Icons.person_outline_rounded),
             label: 'Profile',
           ),
@@ -483,10 +735,7 @@ class _FeatureCard extends StatelessWidget {
             style: OutlinedButton.styleFrom(
               foregroundColor: Colors.white,
               side: const BorderSide(color: Colors.white70),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 12,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
@@ -513,26 +762,17 @@ class _CategoryChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ActionChip(
-      avatar: Icon(
-        icon,
-        size: 19,
-        color: const Color(0xFF3157D5),
-      ),
+      avatar: Icon(icon, size: 19, color: const Color(0xFF3157D5)),
       label: Text(label),
       onPressed: onTap,
       backgroundColor: Colors.white,
       side: const BorderSide(color: Color(0xFFE4E8F0)),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       labelStyle: const TextStyle(
         color: Color(0xFF172033),
         fontWeight: FontWeight.w500,
       ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 8,
-        vertical: 8,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
     );
   }
 }
