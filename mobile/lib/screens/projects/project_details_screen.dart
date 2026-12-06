@@ -1,8 +1,14 @@
 import 'dart:async';
 
+import 'package:image_picker/image_picker.dart';
+
+import '../../services/media_service.dart';
+import '../../services/media_picker_service.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../models/project.dart';
+import '../../models/project_attachment.dart';
 import '../../models/like.dart';
 import '../../services/like_service.dart';
 import '../../services/comment_service.dart';
@@ -63,7 +69,200 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
   bool _pendingLikes = false;
   bool _pendingComments = false;
 
+  bool _mediaBusy = false;
+  late Future<List<ProjectAttachment>> _attachments;
+
+  Future<void> _attachmentAction({ProjectAttachment? remove}) async {
+    if (!_canManageMedia || _mediaBusy || _isDeleting || _isUpdatingStatus) {
+      return;
+    }
+    setState(() => _mediaBusy = true);
+    try {
+      if (remove != null) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Delete attachment?'),
+            content: Text(remove.fileName),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Delete'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+        await MediaService.deleteAttachment(
+          projectId: project.id,
+          attachmentId: remove.id,
+        );
+      } else {
+        final media = await MediaPickerService.pickAttachment();
+        if (!mounted || media == null) return;
+        await MediaService.uploadAttachment(
+          projectId: project.id,
+          media: media,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _mediaBusy = false;
+          _attachments = MediaService.getAttachments(project.id);
+        });
+      }
+    }
+  }
+
+  Future<void> _openAttachment(ProjectAttachment attachment) async {
+    try {
+      await MediaService.openAttachment(attachment);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
+  }
+
+  Widget _buildAttachments() {
+    final busy = _mediaBusy || _isDeleting || _isUpdatingStatus;
+    return _DetailsSection(
+      title: 'Attachments',
+      icon: Icons.attach_file,
+      child: FutureBuilder<List<ProjectAttachment>>(
+        future: _attachments,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const LinearProgressIndicator();
+          }
+          if (snapshot.hasError) {
+            return TextButton.icon(
+              onPressed: busy
+                  ? null
+                  : () => setState(
+                      () => _attachments = MediaService.getAttachments(
+                        project.id,
+                      ),
+                    ),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry attachments'),
+            );
+          }
+          final files = snapshot.data ?? [];
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (files.isEmpty) const Text('No attachments yet.'),
+              for (final file in files)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    file.mimeType == 'application/pdf'
+                        ? Icons.picture_as_pdf
+                        : Icons.image_outlined,
+                  ),
+                  title: Text(file.fileName),
+                  subtitle: Text('${(file.sizeBytes / 1024).ceil()} KB'),
+                  onTap: () => _openAttachment(file),
+                  trailing: _canManageMedia
+                      ? IconButton(
+                          tooltip: 'Delete attachment',
+                          onPressed: busy
+                              ? null
+                              : () => _attachmentAction(remove: file),
+                          icon: const Icon(Icons.delete_outline),
+                        )
+                      : null,
+                ),
+              if (_canManageMedia)
+                OutlinedButton.icon(
+                  onPressed: busy || files.length >= 10
+                      ? null
+                      : () => _attachmentAction(),
+                  icon: const Icon(Icons.upload_file),
+                  label: Text('Upload attachment (${files.length}/10)'),
+                ),
+              if (_mediaBusy) const LinearProgressIndicator(),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   late Project _project;
+
+  bool get _canManageMedia =>
+      _isOwner && (project.status == 'OPEN' || project.status == 'IN_PROGRESS');
+
+  Future<void> _refreshMediaProject() async {
+    try {
+      final latest = await ProjectService.getProjectById(project.id);
+      if (mounted && !_mediaBusy && !_isUpdatingStatus && !_isDeleting) {
+        setState(() => _project = latest);
+      }
+    } catch (_) {
+      /* Keep the supplied project. */
+    }
+  }
+
+  Future<void> _manageCover({bool remove = false}) async {
+    if (!_canManageMedia || _mediaBusy || _isDeleting || _isUpdatingStatus) {
+      return;
+    }
+    setState(() => _mediaBusy = true);
+    try {
+      if (remove) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Remove cover image?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Remove'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+        await MediaService.deleteProjectCover(project.id);
+      } else {
+        final media = await MediaPickerService.pickImage(
+          source: ImageSource.gallery,
+        );
+        if (!mounted || media == null) return;
+        await MediaService.uploadProjectCover(
+          projectId: project.id,
+          media: media,
+        );
+      }
+      final updated = await ProjectService.getProjectById(project.id);
+      if (mounted) setState(() => _project = updated);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _mediaBusy = false);
+    }
+  }
 
   Project get project => _project;
 
@@ -71,6 +270,8 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
   void initState() {
     super.initState();
     _project = widget.project;
+    _attachments = MediaService.getAttachments(project.id);
+    unawaited(_refreshMediaProject());
     _checkProjectOwner();
     _checkBookmarkStatus();
     _checkLikeStatus();
@@ -748,7 +949,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
   Widget _buildStatusControls() {
     final isOpen = project.status == 'OPEN';
-    final busy = _isUpdatingStatus || _isDeleting;
+    final busy = _isUpdatingStatus || _isDeleting || _mediaBusy;
     return _DetailsSection(
       title: 'Project Lifecycle',
       icon: Icons.flag_outlined,
@@ -937,6 +1138,40 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (project.coverImageUrl?.isNotEmpty == true) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Image.network(
+                  project.coverImageUrl!,
+                  width: double.infinity,
+                  height: 200,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, error, stackTrace) => const SizedBox(
+                    height: 80,
+                    child: Center(child: Text('Cover image unavailable')),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_canManageMedia) ...[
+              if (_mediaBusy) const LinearProgressIndicator(),
+              OutlinedButton.icon(
+                onPressed: _mediaBusy || _isDeleting || _isUpdatingStatus
+                    ? null
+                    : () => _manageCover(),
+                icon: const Icon(Icons.image_outlined),
+                label: const Text('Add or replace cover image'),
+              ),
+              if (project.coverImageUrl?.isNotEmpty == true)
+                TextButton(
+                  onPressed: _mediaBusy || _isDeleting || _isUpdatingStatus
+                      ? null
+                      : () => _manageCover(remove: true),
+                  child: const Text('Remove cover image'),
+                ),
+              const SizedBox(height: 12),
+            ],
             // Project information card.
             Container(
               width: double.infinity,
@@ -1009,6 +1244,8 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
             const SizedBox(height: 16),
 
+            _buildAttachments(),
+            const SizedBox(height: 16),
             // Required skills.
             _DetailsSection(
               title: 'Required Skills',
@@ -1124,7 +1361,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                 width: double.infinity,
                 height: 52,
                 child: OutlinedButton.icon(
-                  onPressed: _isUpdatingStatus || _isDeleting
+                  onPressed: _isUpdatingStatus || _isDeleting || _mediaBusy
                       ? null
                       : _openEditProject,
                   icon: const Icon(Icons.edit_outlined),
@@ -1149,7 +1386,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton.icon(
-                  onPressed: _isUpdatingStatus || _isDeleting
+                  onPressed: _isUpdatingStatus || _isDeleting || _mediaBusy
                       ? null
                       : _openJoinRequests,
                   icon: const Icon(Icons.manage_accounts_outlined),
@@ -1174,7 +1411,7 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                 width: double.infinity,
                 height: 52,
                 child: OutlinedButton.icon(
-                  onPressed: _isDeleting || _isUpdatingStatus
+                  onPressed: _isDeleting || _isUpdatingStatus || _mediaBusy
                       ? null
                       : _confirmDeleteProject,
                   icon: _isDeleting

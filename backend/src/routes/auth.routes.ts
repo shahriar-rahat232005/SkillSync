@@ -271,6 +271,7 @@ router.post("/register", registerIpRateLimiter, async (req, res) => {
         role: true,
         isEmailVerified: true,
         isPhoneVerified: true,
+        profileImageUrl: true,
         createdAt: true,
       },
     });
@@ -382,6 +383,7 @@ router.post("/login", loginIpRateLimiter, loginIdentifierRateLimiter, async (req
           role: user.role,
           isEmailVerified: user.isEmailVerified,
           isPhoneVerified: user.isPhoneVerified,
+          profileImageUrl: user.profileImageUrl,
           createdAt: user.createdAt,
         },
         token,
@@ -426,6 +428,7 @@ router.get("/me", authenticate, async (req: AuthenticatedRequest, res) => {
         role: true,
         isEmailVerified: true,
         isPhoneVerified: true,
+        profileImageUrl: true,
         createdAt: true,
       },
     });
@@ -631,6 +634,7 @@ router.patch("/me", authenticate, async (req: AuthenticatedRequest, res) => {
       role: true,
       isEmailVerified: true,
       isPhoneVerified: true,
+      profileImageUrl: true,
       createdAt: true,
     } as const;
     const updateWhere: Prisma.UserWhereUniqueInput = {

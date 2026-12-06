@@ -15,6 +15,8 @@ import {
 
 import { createActivityNotification, publishActivityNotification } from "../services/notification.service";
 
+import { deleteMediaSafely } from "../services/cloudinary.service";
+
 const router = Router();
 
 // Create a new project.
@@ -74,6 +76,7 @@ router.post(
               id: true,
               fullName: true,
               username: true,
+              profileImageUrl: true,
             },
           },
           requiredSkills: true,
@@ -200,6 +203,7 @@ router.get(
               id: true,
               fullName: true,
               username: true,
+              profileImageUrl: true,
             },
           },
           requiredSkills: true,
@@ -276,6 +280,7 @@ router.get(
               id: true,
               fullName: true,
               username: true,
+              profileImageUrl: true,
             },
           },
           requiredSkills: true,
@@ -334,6 +339,7 @@ router.get(
               id: true,
               fullName: true,
               username: true,
+              profileImageUrl: true,
             },
           },
           requiredSkills: true,
@@ -449,7 +455,7 @@ router.patch(
         }
         const project = await tx.project.findUniqueOrThrow({
           where: { id: current.id },
-          include: { owner: { select: { id: true, fullName: true, username: true } }, requiredSkills: true },
+          include: { owner: { select: { id: true, fullName: true, username: true, profileImageUrl: true } }, requiredSkills: true },
         });
         return { project, notifications };
       });
@@ -540,6 +546,7 @@ router.patch(
                 id: true,
                 fullName: true,
                 username: true,
+                profileImageUrl: true,
               },
             },
             requiredSkills: true,
@@ -574,7 +581,7 @@ router.delete(
   requireVerifiedEmail,
   async (req: AuthenticatedRequest, res) => {
     try {
-      await prisma.$transaction(async (tx) => {
+      const media = await prisma.$transaction(async (tx) => {
         const project = await lockProject(tx, req.params.id as string);
         if (project.ownerId !== req.userId) {
           throw new ProjectLifecycleError(403, "You are not authorized to delete this project");
@@ -582,8 +589,23 @@ router.delete(
         if (project.status === ProjectStatus.COMPLETED) {
           throw new ProjectLifecycleError(409, "Completed projects cannot be deleted");
         }
+        const attachments = await tx.projectAttachment.findMany({
+          where: { projectId: project.id },
+          select: { publicId: true, resourceType: true },
+        });
         await tx.project.delete({ where: { id: project.id } });
+        return { coverPublicId: project.coverImagePublicId, attachments };
       });
+
+      // Delete cloud assets only after the database transaction commits.
+      await deleteMediaSafely(media.coverPublicId);
+      for (const attachment of media.attachments) {
+        if (attachment.resourceType === "image" || attachment.resourceType === "raw") {
+          await deleteMediaSafely(attachment.publicId, attachment.resourceType);
+        } else {
+          console.error("Unknown attachment resource type:", attachment.publicId);
+        }
+      }
 
       res.status(200).json({
         success: true,

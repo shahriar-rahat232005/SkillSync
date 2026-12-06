@@ -1,5 +1,8 @@
-
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../services/media_picker_service.dart';
+import '../../services/media_service.dart';
 
 import '../../services/project_service.dart';
 
@@ -7,8 +10,7 @@ class CreateProjectScreen extends StatefulWidget {
   const CreateProjectScreen({super.key});
 
   @override
-  State<CreateProjectScreen> createState() =>
-      _CreateProjectScreenState();
+  State<CreateProjectScreen> createState() => _CreateProjectScreenState();
 }
 
 class _CreateProjectScreenState extends State<CreateProjectScreen> {
@@ -23,6 +25,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
   int _teamSize = 4;
   DateTime? _selectedDeadline;
   bool _isSubmitting = false;
+  bool _addCover = false;
 
   final List<Map<String, String>> _categories = [
     {'value': 'RESEARCH', 'label': 'Research'},
@@ -48,9 +51,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
 
     final selectedDate = await showDatePicker(
       context: context,
-      initialDate: _selectedDeadline ?? now.add(
-        const Duration(days: 30),
-      ),
+      initialDate: _selectedDeadline ?? now.add(const Duration(days: 30)),
       firstDate: now,
       lastDate: DateTime(now.year + 5),
     );
@@ -63,6 +64,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
   }
 
   Future<void> _submitProject() async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -76,11 +78,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
 
     if (skills.isEmpty || skills.length > 20) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Enter between 1 and 20 unique skills.',
-          ),
-        ),
+        const SnackBar(content: Text('Enter between 1 and 20 unique skills.')),
       );
       return;
     }
@@ -103,23 +101,36 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
       );
 
       if (!mounted) return;
-
+      var result = createdProject;
+      String message = 'Project created successfully!';
+      if (_addCover) {
+        try {
+          final media = await MediaPickerService.pickImage(
+            source: ImageSource.gallery,
+          );
+          if (media != null && mounted) {
+            await MediaService.uploadProjectCover(
+              projectId: createdProject.id,
+              media: media,
+            );
+            result = await ProjectService.getProjectById(createdProject.id);
+          }
+        } catch (_) {
+          message = 'Project created. Cover could not be confirmed; manage it in Project Details.';
+        }
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Project created successfully!'),
-          behavior: SnackBarBehavior.floating,
-        ),
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
       );
 
-      Navigator.pop(context, createdProject);
+      Navigator.pop(context, result);
     } catch (e) {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            e.toString().replaceFirst('Exception: ', ''),
-          ),
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
         ),
@@ -136,11 +147,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
   Widget _buildSectionTitle(String title, IconData icon) {
     return Row(
       children: [
-        Icon(
-          icon,
-          color: const Color(0xFF3157D5),
-          size: 21,
-        ),
+        Icon(icon, color: const Color(0xFF3157D5), size: 21),
         const SizedBox(width: 9),
         Text(
           title,
@@ -165,21 +172,14 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
       helperText: helper,
       filled: true,
       fillColor: Colors.white,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(
-          color: Color(0xFFE0E5EF),
-        ),
+        borderSide: const BorderSide(color: Color(0xFFE0E5EF)),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(
-          color: Color(0xFF3157D5),
-          width: 1.5,
-        ),
+        borderSide: const BorderSide(color: Color(0xFF3157D5), width: 1.5),
       ),
     );
   }
@@ -288,19 +288,12 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
 
             const SizedBox(height: 28),
 
-            _buildSectionTitle(
-              'Required Skills',
-              Icons.code_rounded,
-            ),
+            _buildSectionTitle('Required Skills', Icons.code_rounded),
             const SizedBox(height: 8),
             const Text(
               'Enter the skills your team members should have. '
               'Separate each skill with a comma.',
-              style: TextStyle(
-                fontSize: 13,
-                color: Colors.grey,
-                height: 1.4,
-              ),
+              style: TextStyle(fontSize: 13, color: Colors.grey, height: 1.4),
             ),
             const SizedBox(height: 12),
 
@@ -337,10 +330,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
 
             const SizedBox(height: 28),
 
-            _buildSectionTitle(
-              'Team Information',
-              Icons.groups_outlined,
-            ),
+            _buildSectionTitle('Team Information', Icons.groups_outlined),
             const SizedBox(height: 16),
 
             Container(
@@ -348,18 +338,14 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: const Color(0xFFE0E5EF),
-                ),
+                border: Border.all(color: const Color(0xFFE0E5EF)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
                     'Maximum Team Size',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -372,9 +358,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                                 });
                               }
                             : null,
-                        icon: const Icon(
-                          Icons.remove_circle_outline,
-                        ),
+                        icon: const Icon(Icons.remove_circle_outline),
                       ),
                       Expanded(
                         child: Center(
@@ -396,19 +380,14 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                                 });
                               }
                             : null,
-                        icon: const Icon(
-                          Icons.add_circle_outline,
-                        ),
+                        icon: const Icon(Icons.add_circle_outline),
                       ),
                     ],
                   ),
                   Text(
                     'Including you as the project owner. '
                     'Choose between 2 and 50 members.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey.shade600,
-                    ),
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                   ),
                 ],
               ),
@@ -416,10 +395,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
 
             const SizedBox(height: 28),
 
-            _buildSectionTitle(
-              'Additional Information',
-              Icons.info_outline,
-            ),
+            _buildSectionTitle('Additional Information', Icons.info_outline),
             const SizedBox(height: 16),
 
             TextFormField(
@@ -447,8 +423,8 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                         _selectedDeadline == null
                             ? 'No deadline selected'
                             : '${_selectedDeadline!.day.toString().padLeft(2, '0')}/'
-                              '${_selectedDeadline!.month.toString().padLeft(2, '0')}/'
-                              '${_selectedDeadline!.year}',
+                                  '${_selectedDeadline!.month.toString().padLeft(2, '0')}/'
+                                  '${_selectedDeadline!.year}',
                         style: TextStyle(
                           color: _selectedDeadline == null
                               ? Colors.grey
@@ -465,6 +441,17 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
               ),
             ),
 
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Add a cover image'),
+              subtitle: const Text(
+                'Choose an image after the project is created.',
+              ),
+              value: _addCover,
+              onChanged: _isSubmitting
+                  ? null
+                  : (value) => setState(() => _addCover = value),
+            ),
             const SizedBox(height: 32),
 
             SizedBox(
@@ -482,9 +469,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                       )
                     : const Icon(Icons.add_rounded),
                 label: Text(
-                  _isSubmitting
-                      ? 'Creating Project...'
-                      : 'Create Project',
+                  _isSubmitting ? 'Creating Project...' : 'Create Project',
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,

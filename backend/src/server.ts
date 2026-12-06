@@ -1,3 +1,4 @@
+
 import express from "express";
 import cors from "cors";
 import { createServer } from "node:http";
@@ -11,6 +12,7 @@ import commentRoutes from "./routes/comment.routes";
 import ratingRoutes from "./routes/rating.routes";
 import chatRoutes from "./routes/chat.routes";
 import notificationRoutes from "./routes/notification.routes";
+import mediaRoutes from "./routes/media.routes";
 
 import { initializeSocket } from "./sockets/socket";
 
@@ -45,6 +47,7 @@ app.get("/api/health", (_req, res) => {
 
 // REST API routes.
 app.use("/api/auth", authRoutes);
+app.use("/api", mediaRoutes);
 app.use("/api/projects", projectRoutes);
 app.use("/api", joinRequestRoutes);
 app.use("/api", bookmarkRoutes);

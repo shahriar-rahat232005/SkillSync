@@ -1,4 +1,3 @@
-
 class Project {
   final String id;
   final String title;
@@ -15,6 +14,9 @@ class Project {
   final List<ProjectSkill> requiredSkills;
   final int joinRequestCount;
 
+  // Cloudinary project cover image.
+  final String? coverImageUrl;
+
   const Project({
     required this.id,
     required this.title,
@@ -30,7 +32,11 @@ class Project {
     this.owner,
     this.requiredSkills = const [],
     this.joinRequestCount = 0,
+    this.coverImageUrl,
   });
+
+  bool get hasCoverImage =>
+      coverImageUrl != null && coverImageUrl!.trim().isNotEmpty;
 
   factory Project.fromJson(Map<String, dynamic> json) {
     final ownerJson = json['owner'];
@@ -52,22 +58,20 @@ class Project {
       createdAt: DateTime.parse(json['createdAt'] as String),
       updatedAt: DateTime.parse(json['updatedAt'] as String),
       owner: ownerJson != null
-          ? ProjectOwner.fromJson(
-              ownerJson as Map<String, dynamic>,
-            )
+          ? ProjectOwner.fromJson(ownerJson as Map<String, dynamic>)
           : null,
       requiredSkills: skillsJson is List
           ? skillsJson
-              .map(
-                (skill) => ProjectSkill.fromJson(
-                  skill as Map<String, dynamic>,
-                ),
-              )
-              .toList()
+                .map(
+                  (skill) =>
+                      ProjectSkill.fromJson(skill as Map<String, dynamic>),
+                )
+                .toList()
           : [],
       joinRequestCount: countJson is Map
           ? (countJson['joinRequests'] as int? ?? 0)
           : 0,
+      coverImageUrl: json['coverImageUrl'] as String?,
     );
   }
 }
@@ -77,17 +81,25 @@ class ProjectOwner {
   final String fullName;
   final String username;
 
+  // Cloudinary profile picture.
+  final String? profileImageUrl;
+
   const ProjectOwner({
     required this.id,
     required this.fullName,
     required this.username,
+    this.profileImageUrl,
   });
+
+  bool get hasProfileImage =>
+      profileImageUrl != null && profileImageUrl!.trim().isNotEmpty;
 
   factory ProjectOwner.fromJson(Map<String, dynamic> json) {
     return ProjectOwner(
       id: json['id'] as String,
       fullName: json['fullName'] as String,
       username: json['username'] as String,
+      profileImageUrl: json['profileImageUrl'] as String?,
     );
   }
 }
@@ -96,10 +108,7 @@ class ProjectSkill {
   final String id;
   final String skillName;
 
-  const ProjectSkill({
-    required this.id,
-    required this.skillName,
-  });
+  const ProjectSkill({required this.id, required this.skillName});
 
   factory ProjectSkill.fromJson(Map<String, dynamic> json) {
     return ProjectSkill(
