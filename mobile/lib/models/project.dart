@@ -17,6 +17,13 @@ class Project {
   // Cloudinary project cover image.
   final String? coverImageUrl;
 
+  // OpenStreetMap project location.
+  final double? latitude;
+  final double? longitude;
+
+  // Embedded YouTube video.
+  final String? youtubeVideoId;
+
   const Project({
     required this.id,
     required this.title,
@@ -33,10 +40,33 @@ class Project {
     this.requiredSkills = const [],
     this.joinRequestCount = 0,
     this.coverImageUrl,
+    this.latitude,
+    this.longitude,
+    this.youtubeVideoId,
   });
 
   bool get hasCoverImage =>
       coverImageUrl != null && coverImageUrl!.trim().isNotEmpty;
+
+  bool get hasLocation => location != null && location!.trim().isNotEmpty;
+
+  bool get hasCoordinates {
+    final lat = latitude;
+    final lng = longitude;
+
+    return lat != null &&
+        lng != null &&
+        lat.isFinite &&
+        lng.isFinite &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180;
+  }
+
+  bool get hasYoutubeVideo =>
+      youtubeVideoId != null &&
+      RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(youtubeVideoId!);
 
   factory Project.fromJson(Map<String, dynamic> json) {
     final ownerJson = json['owner'];
@@ -72,6 +102,9 @@ class Project {
           ? (countJson['joinRequests'] as int? ?? 0)
           : 0,
       coverImageUrl: json['coverImageUrl'] as String?,
+      latitude: (json['latitude'] as num?)?.toDouble(),
+      longitude: (json['longitude'] as num?)?.toDouble(),
+      youtubeVideoId: json['youtubeVideoId'] as String?,
     );
   }
 }

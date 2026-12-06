@@ -117,6 +117,13 @@ model Project {
   teamSize Int       @default(2)
   deadline DateTime?
 
+  // OpenStreetMap location coordinates
+  latitude  Float?
+  longitude Float?
+
+  // Embedded YouTube video
+  youtubeVideoId String? @db.VarChar(11)
+
   // Cloudinary project cover image
   coverImageUrl      String? @db.Text
   coverImagePublicId String? @db.VarChar(255)

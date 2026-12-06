@@ -6,6 +6,10 @@ import '../../services/media_service.dart';
 import '../../services/media_picker_service.dart';
 
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../../widgets/maps/project_map.dart';
+import '../../widgets/video/project_video_player.dart';
 
 import '../../models/project.dart';
 import '../../models/project_attachment.dart';
@@ -1244,6 +1248,41 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
 
             const SizedBox(height: 16),
 
+            if (project.hasCoordinates) ...[
+              _DetailsSection(
+                title: 'Project Location',
+                icon: Icons.map_outlined,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (project.hasLocation) ...[
+                      Text(project.location!),
+                      const SizedBox(height: 12),
+                    ],
+                    ProjectMap(
+                      key: ValueKey('${project.latitude},${project.longitude}'),
+                      initialCenter: LatLng(
+                        project.latitude!,
+                        project.longitude!,
+                      ),
+                      selectedLocation: LatLng(
+                        project.latitude!,
+                        project.longitude!,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+            if (project.hasYoutubeVideo) ...[
+              _DetailsSection(
+                title: 'Project Video',
+                icon: Icons.play_circle_outline,
+                child: ProjectVideoPlayer(videoId: project.youtubeVideoId!),
+              ),
+              const SizedBox(height: 16),
+            ],
             _buildAttachments(),
             const SizedBox(height: 16),
             // Required skills.

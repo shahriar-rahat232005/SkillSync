@@ -1,9 +1,8 @@
-import '../core/config/api_config.dart';
-
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../core/config/api_config.dart';
 import '../models/project.dart';
 import 'api_service.dart';
 
@@ -161,13 +160,16 @@ class ProjectService {
     return Project.fromJson(projectJson);
   }
 
-  // Create a new project.
+  // Create a new project with optional map location and YouTube video.
   static Future<Project> createProject({
     required String title,
     required String description,
     required String category,
     required List<String> skills,
     String? location,
+    double? latitude,
+    double? longitude,
+    String? youtubeVideoId,
     int teamSize = 2,
     String? deadline,
   }) async {
@@ -180,6 +182,9 @@ class ProjectService {
         'category': category,
         'skills': skills,
         'location': location,
+        'latitude': latitude,
+        'longitude': longitude,
+        'youtubeVideoId': youtubeVideoId,
         'teamSize': teamSize,
         'deadline': deadline,
       }),
@@ -202,6 +207,8 @@ class ProjectService {
   }
 
   // Update an existing project.
+  // The updates map also supports latitude, longitude and youtubeVideoId.
+  // Explicit null values remove previously saved optional fields.
   static Future<Project> updateProject({
     required String projectId,
     required Map<String, dynamic> updates,

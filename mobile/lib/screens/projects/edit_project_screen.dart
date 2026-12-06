@@ -1,5 +1,8 @@
-
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../../core/utils/youtube_utils.dart';
+import '../maps/location_picker_screen.dart';
 
 import '../../models/project.dart';
 import '../../services/project_service.dart';
@@ -7,14 +10,10 @@ import '../../services/project_service.dart';
 class EditProjectScreen extends StatefulWidget {
   final Project project;
 
-  const EditProjectScreen({
-    super.key,
-    required this.project,
-  });
+  const EditProjectScreen({super.key, required this.project});
 
   @override
-  State<EditProjectScreen> createState() =>
-      _EditProjectScreenState();
+  State<EditProjectScreen> createState() => _EditProjectScreenState();
 }
 
 class _EditProjectScreenState extends State<EditProjectScreen> {
@@ -29,6 +28,8 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
   late int _teamSize;
   DateTime? _selectedDeadline;
 
+  final _youtubeController = TextEditingController();
+  LatLng? _selectedLocation;
   bool _isSubmitting = false;
 
   final List<Map<String, String>> _categories = [
@@ -47,23 +48,22 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
 
     final project = widget.project;
 
-    _titleController = TextEditingController(
-      text: project.title,
-    );
+    _titleController = TextEditingController(text: project.title);
 
-    _descriptionController = TextEditingController(
-      text: project.description,
-    );
+    _descriptionController = TextEditingController(text: project.description);
 
     _skillsController = TextEditingController(
-      text: project.requiredSkills
-          .map((skill) => skill.skillName)
-          .join(', '),
+      text: project.requiredSkills.map((skill) => skill.skillName).join(', '),
     );
 
-    _locationController = TextEditingController(
-      text: project.location ?? '',
-    );
+    _locationController = TextEditingController(text: project.location ?? '');
+
+    if (project.hasCoordinates) {
+      _selectedLocation = LatLng(project.latitude!, project.longitude!);
+    }
+    if (project.hasYoutubeVideo) {
+      _youtubeController.text = YouTubeUtils.watchUrl(project.youtubeVideoId!);
+    }
 
     _selectedCategory = project.category;
     _teamSize = project.teamSize;
@@ -76,7 +76,21 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
     _descriptionController.dispose();
     _skillsController.dispose();
     _locationController.dispose();
+    _youtubeController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickMapLocation() async {
+    if (_isSubmitting) return;
+    final selected = await Navigator.push<LatLng>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            LocationPickerScreen(initialLocation: _selectedLocation),
+      ),
+    );
+    if (!mounted || selected == null) return;
+    setState(() => _selectedLocation = selected);
   }
 
   Future<void> _selectDeadline() async {
@@ -84,9 +98,7 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
 
     final selectedDate = await showDatePicker(
       context: context,
-      initialDate: _selectedDeadline ?? now.add(
-        const Duration(days: 30),
-      ),
+      initialDate: _selectedDeadline ?? now.add(const Duration(days: 30)),
       firstDate: now,
       lastDate: DateTime(now.year + 5),
     );
@@ -109,16 +121,12 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
         .where((skill) => skill.isNotEmpty)
         .toList();
 
-    final uniqueSkills = skills
-        .map((skill) => skill.toLowerCase())
-        .toSet();
+    final uniqueSkills = skills.map((skill) => skill.toLowerCase()).toSet();
 
     if (skills.isEmpty || skills.length > 20) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            'Enter between 1 and 20 required skills.',
-          ),
+          content: Text('Enter between 1 and 20 required skills.'),
         ),
       );
       return;
@@ -126,9 +134,7 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
 
     if (uniqueSkills.length != skills.length) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Duplicate skills are not allowed.'),
-        ),
+        const SnackBar(content: Text('Duplicate skills are not allowed.')),
       );
       return;
     }
@@ -148,6 +154,11 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
           'location': _locationController.text.trim().isEmpty
               ? null
               : _locationController.text.trim(),
+          'latitude': _selectedLocation?.latitude,
+          'longitude': _selectedLocation?.longitude,
+          'youtubeVideoId': YouTubeUtils.extractVideoId(
+            _youtubeController.text,
+          ),
           'teamSize': _teamSize,
           'deadline': _selectedDeadline?.toUtc().toIso8601String(),
         },
@@ -169,9 +180,7 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            error.toString().replaceFirst('Exception: ', ''),
-          ),
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
           backgroundColor: Colors.redAccent,
           behavior: SnackBarBehavior.floating,
         ),
@@ -194,21 +203,14 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
       hintText: hint,
       filled: true,
       fillColor: Colors.white,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(
-          color: Color(0xFFE0E5EF),
-        ),
+        borderSide: const BorderSide(color: Color(0xFFE0E5EF)),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(
-          color: Color(0xFF3157D5),
-          width: 1.5,
-        ),
+        borderSide: const BorderSide(color: Color(0xFF3157D5), width: 1.5),
       ),
     );
   }
@@ -216,11 +218,7 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
   Widget _buildSectionTitle(String title, IconData icon) {
     return Row(
       children: [
-        Icon(
-          icon,
-          color: const Color(0xFF3157D5),
-          size: 21,
-        ),
+        Icon(icon, color: const Color(0xFF3157D5), size: 21),
         const SizedBox(width: 9),
         Text(
           title,
@@ -337,10 +335,7 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
 
             const SizedBox(height: 28),
 
-            _buildSectionTitle(
-              'Required Skills',
-              Icons.code_rounded,
-            ),
+            _buildSectionTitle('Required Skills', Icons.code_rounded),
             const SizedBox(height: 12),
 
             TextFormField(
@@ -375,10 +370,7 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
 
             const SizedBox(height: 28),
 
-            _buildSectionTitle(
-              'Team Information',
-              Icons.groups_outlined,
-            ),
+            _buildSectionTitle('Team Information', Icons.groups_outlined),
             const SizedBox(height: 16),
 
             Container(
@@ -386,18 +378,14 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: const Color(0xFFE0E5EF),
-                ),
+                border: Border.all(color: const Color(0xFFE0E5EF)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
                     'Maximum Team Size',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -410,9 +398,7 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
                                 });
                               }
                             : null,
-                        icon: const Icon(
-                          Icons.remove_circle_outline,
-                        ),
+                        icon: const Icon(Icons.remove_circle_outline),
                       ),
                       Expanded(
                         child: Center(
@@ -434,19 +420,14 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
                                 });
                               }
                             : null,
-                        icon: const Icon(
-                          Icons.add_circle_outline,
-                        ),
+                        icon: const Icon(Icons.add_circle_outline),
                       ),
                     ],
                   ),
                   Text(
                     'Including you as the project owner. '
                     'Choose between 2 and 50 members.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey.shade600,
-                    ),
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                   ),
                 ],
               ),
@@ -454,10 +435,7 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
 
             const SizedBox(height: 28),
 
-            _buildSectionTitle(
-              'Additional Information',
-              Icons.info_outline,
-            ),
+            _buildSectionTitle('Additional Information', Icons.info_outline),
             const SizedBox(height: 16),
 
             TextFormField(
@@ -467,6 +445,55 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
                 label: 'Location (Optional)',
                 hint: 'e.g. Chittagong, Bangladesh',
               ),
+            ),
+            const SizedBox(height: 12),
+
+            OutlinedButton.icon(
+              onPressed: _isSubmitting ? null : _pickMapLocation,
+              icon: const Icon(Icons.map_outlined),
+              label: Text(
+                _selectedLocation == null
+                    ? 'Select location on map (Optional)'
+                    : 'Change map location',
+              ),
+            ),
+            if (_selectedLocation != null) ...[
+              Text(
+                'Coordinates: ${_selectedLocation!.latitude.toStringAsFixed(6)}, '
+                '${_selectedLocation!.longitude.toStringAsFixed(6)}',
+              ),
+              TextButton.icon(
+                onPressed: _isSubmitting
+                    ? null
+                    : () {
+                        setState(() => _selectedLocation = null);
+                      },
+                icon: const Icon(Icons.location_off_outlined),
+                label: const Text('Remove map location'),
+              ),
+            ],
+            const Text(
+              'Only select a location you want to share with other users.',
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _youtubeController,
+              enabled: !_isSubmitting,
+              keyboardType: TextInputType.url,
+              validator: YouTubeUtils.validateOptionalUrl,
+              decoration: _inputDecoration(
+                label: 'YouTube video (Optional)',
+                hint: 'Paste a YouTube video link',
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _isSubmitting
+                  ? null
+                  : () {
+                      _youtubeController.clear();
+                    },
+              icon: const Icon(Icons.clear),
+              label: const Text('Remove video'),
             ),
             const SizedBox(height: 12),
 
@@ -485,8 +512,8 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
                         _selectedDeadline == null
                             ? 'No deadline selected'
                             : '${_selectedDeadline!.day.toString().padLeft(2, '0')}/'
-                              '${_selectedDeadline!.month.toString().padLeft(2, '0')}/'
-                              '${_selectedDeadline!.year}',
+                                  '${_selectedDeadline!.month.toString().padLeft(2, '0')}/'
+                                  '${_selectedDeadline!.year}',
                         style: TextStyle(
                           color: _selectedDeadline == null
                               ? Colors.grey
@@ -520,9 +547,7 @@ class _EditProjectScreenState extends State<EditProjectScreen> {
                       )
                     : const Icon(Icons.save_outlined),
                 label: Text(
-                  _isSubmitting
-                      ? 'Saving Changes...'
-                      : 'Save Changes',
+                  _isSubmitting ? 'Saving Changes...' : 'Save Changes',
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,

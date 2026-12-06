@@ -17,7 +17,69 @@ export const projectStatusSchema = z.enum([
   "CANCELLED",
 ]);
 
-export const createProjectSchema = z.object({
+// OpenStreetMap coordinate validation.
+export const latitudeSchema = z
+  .number()
+  .finite()
+  .min(-90, "Latitude must be at least -90")
+  .max(90, "Latitude must not exceed 90")
+  .nullable()
+  .optional();
+
+export const longitudeSchema = z
+  .number()
+  .finite()
+  .min(-180, "Longitude must be at least -180")
+  .max(180, "Longitude must not exceed 180")
+  .nullable()
+  .optional();
+
+// Store only the YouTube video ID.
+export const youtubeVideoIdSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[A-Za-z0-9_-]{11}$/,
+    "Invalid YouTube video ID",
+  )
+  .nullable()
+  .optional();
+
+// Coordinates must be supplied or removed together.
+function validateCoordinatePair(
+  data: {
+    latitude?: number | null;
+    longitude?: number | null;
+  },
+  ctx: z.RefinementCtx,
+) {
+  const { latitude, longitude } = data;
+
+  if (latitude === undefined && longitude === undefined) {
+    return;
+  }
+
+  if (latitude === null && longitude === null) {
+    return;
+  }
+
+  if (
+    typeof latitude === "number" &&
+    typeof longitude === "number"
+  ) {
+    return;
+  }
+
+  ctx.addIssue({
+    code: "custom",
+    path: ["latitude"],
+    message:
+      "Latitude and longitude must be provided or removed together",
+  });
+}
+
+// Shared project fields for creation and editing.
+const projectFieldsSchema = z.object({
   title: z
     .string()
     .trim()
@@ -54,6 +116,12 @@ export const createProjectSchema = z.object({
     .optional()
     .nullable(),
 
+  latitude: latitudeSchema,
+
+  longitude: longitudeSchema,
+
+  youtubeVideoId: youtubeVideoIdSchema,
+
   teamSize: z
     .number()
     .int("Team size must be a whole number")
@@ -67,16 +135,26 @@ export const createProjectSchema = z.object({
     .nullable(),
 });
 
-export type CreateProjectInput = z.infer<typeof createProjectSchema>;
+// Validate project creation.
+export const createProjectSchema = projectFieldsSchema
+  .superRefine(validateCoordinatePair);
 
-export const updateProjectSchema = createProjectSchema
+export type CreateProjectInput = z.infer<
+  typeof createProjectSchema
+>;
+
+// Validate partial project updates.
+export const updateProjectSchema = projectFieldsSchema
   .partial()
   .refine(
     (data) => Object.keys(data).length > 0,
     "At least one field must be provided for update",
-  );
+  )
+  .superRefine(validateCoordinatePair);
 
-export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
+export type UpdateProjectInput = z.infer<
+  typeof updateProjectSchema
+>;
 
 // Validate a project status update.
 export const updateProjectStatusSchema = z

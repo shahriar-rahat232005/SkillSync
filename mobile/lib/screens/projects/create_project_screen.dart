@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../../core/utils/youtube_utils.dart';
+import '../maps/location_picker_screen.dart';
+
 import 'package:image_picker/image_picker.dart';
 
 import '../../services/media_picker_service.dart';
@@ -24,6 +29,8 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
   String _selectedCategory = 'PROGRAMMING';
   int _teamSize = 4;
   DateTime? _selectedDeadline;
+  final _youtubeController = TextEditingController();
+  LatLng? _selectedLocation;
   bool _isSubmitting = false;
   bool _addCover = false;
 
@@ -43,7 +50,21 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
     _descriptionController.dispose();
     _skillsController.dispose();
     _locationController.dispose();
+    _youtubeController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickMapLocation() async {
+    if (_isSubmitting) return;
+    final selected = await Navigator.push<LatLng>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            LocationPickerScreen(initialLocation: _selectedLocation),
+      ),
+    );
+    if (!mounted || selected == null) return;
+    setState(() => _selectedLocation = selected);
   }
 
   Future<void> _selectDeadline() async {
@@ -96,6 +117,9 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
         location: _locationController.text.trim().isEmpty
             ? null
             : _locationController.text.trim(),
+        latitude: _selectedLocation?.latitude,
+        longitude: _selectedLocation?.longitude,
+        youtubeVideoId: YouTubeUtils.extractVideoId(_youtubeController.text),
         teamSize: _teamSize,
         deadline: _selectedDeadline?.toUtc().toIso8601String(),
       );
@@ -405,6 +429,55 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                 label: 'Location (Optional)',
                 hint: 'e.g. Chittagong, Bangladesh',
               ),
+            ),
+            const SizedBox(height: 12),
+
+            OutlinedButton.icon(
+              onPressed: _isSubmitting ? null : _pickMapLocation,
+              icon: const Icon(Icons.map_outlined),
+              label: Text(
+                _selectedLocation == null
+                    ? 'Select location on map (Optional)'
+                    : 'Change map location',
+              ),
+            ),
+            if (_selectedLocation != null) ...[
+              Text(
+                'Coordinates: ${_selectedLocation!.latitude.toStringAsFixed(6)}, '
+                '${_selectedLocation!.longitude.toStringAsFixed(6)}',
+              ),
+              TextButton.icon(
+                onPressed: _isSubmitting
+                    ? null
+                    : () {
+                        setState(() => _selectedLocation = null);
+                      },
+                icon: const Icon(Icons.location_off_outlined),
+                label: const Text('Remove map location'),
+              ),
+            ],
+            const Text(
+              'Only select a location you want to share with other users.',
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _youtubeController,
+              enabled: !_isSubmitting,
+              keyboardType: TextInputType.url,
+              validator: YouTubeUtils.validateOptionalUrl,
+              decoration: _inputDecoration(
+                label: 'YouTube video (Optional)',
+                hint: 'Paste a YouTube video link',
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _isSubmitting
+                  ? null
+                  : () {
+                      _youtubeController.clear();
+                    },
+              icon: const Icon(Icons.clear),
+              label: const Text('Remove video'),
             ),
             const SizedBox(height: 12),
 
