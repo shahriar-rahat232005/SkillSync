@@ -17,6 +17,9 @@ import mediaRoutes from "./routes/media.routes";
 import aiRoutes from "./routes/ai.routes";
 import adminRoutes from "./routes/admin.routes";
 import moderationRoutes from "./routes/moderation.routes";
+import reportRoutes from "./routes/report.routes";
+import blockRoutes from "./routes/block.routes";
+import adminReportRoutes from "./routes/admin-report.routes";
 
 import {
   preventSuspendedLogin,
@@ -26,7 +29,9 @@ import {
   createRateLimiter,
 } from "./middleware/rate-limit.middleware";
 
-import { initializeSocket } from "./sockets/socket";
+import {
+  initializeSocket,
+} from "./sockets/socket";
 
 import {
   initializeGraphQL,
@@ -34,7 +39,8 @@ import {
 
 const app = express();
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT =
+  Number(process.env.PORT) || 3000;
 
 app.use(
   cors({
@@ -75,21 +81,30 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// Reject suspended accounts before the existing login handler.
+// Reject suspended accounts before login.
 app.post(
   "/api/auth/login",
+
   createRateLimiter({
     windowMs: 60 * 1000,
     maxRequests: 30,
     keyType: "ip",
   }),
+
   preventSuspendedLogin,
 );
 
-// Authentication and administration.
+// Authentication.
 app.use("/api/auth", authRoutes);
+
+// Administration.
 app.use("/api/admin", adminRoutes);
 app.use("/api/admin", moderationRoutes);
+app.use("/api/admin", adminReportRoutes);
+
+// Reporting and user blocking.
+app.use("/api", reportRoutes);
+app.use("/api", blockRoutes);
 
 // Existing REST APIs.
 app.use("/api", mediaRoutes);

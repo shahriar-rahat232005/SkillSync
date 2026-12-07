@@ -31,6 +31,9 @@ import '../../services/rating_service.dart';
 import '../../models/rating.dart';
 import '../../services/chat_service.dart';
 import '../chat/chat_screen.dart';
+import '../../widgets/moderation/report_dialog.dart';
+import '../../widgets/moderation/block_user_dialog.dart';
+import '../../services/moderation_service.dart';
 
 class ProjectDetailsScreen extends StatefulWidget {
   final Project project;
@@ -764,6 +767,62 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
     }
   }
 
+  bool _moderationBusy = false;
+
+  bool get _canModerate =>
+      !_isCheckingOwner &&
+      _currentUserId != null &&
+      _currentUserId != project.ownerId &&
+      !_isDeleting &&
+      !_mediaBusy &&
+      !_isUpdatingStatus &&
+      !_moderationBusy;
+
+  Future<void> _handleModerationAction(String action) async {
+    if (!_canModerate) return;
+    setState(() => _moderationBusy = true);
+    try {
+      final ownerId = project.ownerId;
+      final ownerName = project.owner?.fullName ?? 'Project Owner';
+      if (action == 'reportProject') {
+        await ReportDialog.show(
+          context,
+          targetType: 'PROJECT',
+          targetId: project.id,
+          targetLabel: project.title,
+        );
+      } else if (action == 'reportOwner') {
+        await ReportDialog.show(
+          context,
+          targetType: 'USER',
+          targetId: ownerId,
+          targetLabel: ownerName,
+        );
+      } else if (action == 'blockOwner') {
+        final status = await ModerationService.getBlockStatus(userId: ownerId);
+        if (!mounted) return;
+        if (status['blockedByMe'] is! bool) {
+          throw const FormatException('Invalid blocking status');
+        }
+        await BlockUserDialog.show(
+          context,
+          userId: ownerId,
+          userName: ownerName,
+          blockedByMe: status['blockedByMe'] == true,
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _moderationBusy = false);
+    }
+  }
+
   Future<void> _messageOwner() async {
     final userId = _currentUserId;
     if (userId == null ||
@@ -1133,6 +1192,27 @@ class _ProjectDetailsScreenState extends State<ProjectDetailsScreen> {
                 color: _primaryColor,
                 size: 27,
               ),
+            ),
+          if (!_isCheckingOwner && _currentUserId != null && !_isOwner)
+            PopupMenuButton<String>(
+              enabled: _canModerate,
+              tooltip: 'Project safety options',
+              onSelected: (action) =>
+                  unawaited(_handleModerationAction(action)),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'reportProject',
+                  child: Text('Report project'),
+                ),
+                PopupMenuItem(
+                  value: 'reportOwner',
+                  child: Text('Report project owner'),
+                ),
+                PopupMenuItem(
+                  value: 'blockOwner',
+                  child: Text('Block or unblock owner'),
+                ),
+              ],
             ),
           const SizedBox(width: 8),
         ],

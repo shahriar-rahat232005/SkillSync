@@ -240,6 +240,38 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
     return '${date.day}/${date.month}/${date.year}';
   }
 
+  Widget _buildBlockingIndicator(Conversation conversation) {
+    if (conversation.canSendMessages) {
+      return const SizedBox.shrink();
+    }
+
+    final color = conversation.blockedByMe ? Colors.red.shade700 : _muted;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 7),
+      child: Row(
+        children: [
+          Icon(Icons.block, size: 14, color: color),
+          const SizedBox(width: 5),
+          Expanded(
+            child: Text(
+              conversation.blockedByMe
+                  ? 'You blocked this user'
+                  : 'Messaging unavailable',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildConversation(Conversation conversation) {
     final user = conversation.otherUser(widget.currentUserId);
 
@@ -247,7 +279,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
     final unread = conversation.unreadCount;
 
     final preview = message == null
-        ? 'Start a conversation'
+        ? conversation.canSendMessages
+              ? 'Start a conversation'
+              : 'No previous messages'
         : message.senderId == widget.currentUserId
         ? 'You: ${message.content}'
         : message.content;
@@ -310,6 +344,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                             : FontWeight.normal,
                       ),
                     ),
+                    _buildBlockingIndicator(conversation),
                   ],
                 ),
               ),

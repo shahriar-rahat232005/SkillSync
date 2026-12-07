@@ -6,6 +6,9 @@ import '../../models/conversation.dart';
 import '../../models/message.dart';
 import '../../services/chat_service.dart';
 import '../../services/socket_service.dart';
+import '../../services/moderation_service.dart';
+import '../../widgets/moderation/report_dialog.dart';
+import '../../widgets/moderation/block_user_dialog.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -48,6 +51,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _hasNextPage = false;
   bool _isForeground = true;
 
+  // Blocking state.
+  late bool _isBlocked;
+  late bool _blockedByMe;
+
+  bool _blockStatusReady = false;
+  bool _checkingBlockStatus = false;
+  bool _changingBlock = false;
+  bool _blockRefreshPending = false;
+
+  String? _blockStatusError;
+
+  int _blockStatusVersion = 0;
   int _page = 1;
 
   String? _error;
@@ -59,9 +74,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   ChatUser get _otherUser =>
       widget.conversation.otherUser(widget.currentUserId);
 
+  bool get _canSendMessages =>
+      _blockStatusReady &&
+      !_checkingBlockStatus &&
+      !_changingBlock &&
+      !_isBlocked &&
+      !_blockedByMe;
+
   @override
   void initState() {
     super.initState();
+
+    _isBlocked = widget.conversation.isBlocked;
+    _blockedByMe = widget.conversation.blockedByMe;
 
     WidgetsBinding.instance.addObserver(this);
 
@@ -70,17 +95,31 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       onChanged: (_, _, _) {},
       onConnected: () {
         unawaited(_loadMessages());
+        unawaited(_refreshBlockStatus());
+      },
+      onConversationChanged: (conversationId) {
+        if (!mounted || conversationId != _conversationId) {
+          return;
+        }
+
+        unawaited(_refreshBlockStatus());
       },
       onNewMessage: _onNewMessage,
       onMessagesRead: _onMessagesRead,
       onSessionEnded: (code, message) {
         if (!mounted) return;
+
+        setState(() {
+          _blockStatusReady = false;
+        });
+
         widget.onSessionEnded?.call(code, message);
       },
     );
 
     unawaited(_socketService.connect());
     unawaited(_loadMessages());
+    unawaited(_refreshBlockStatus());
   }
 
   @override
@@ -90,18 +129,169 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (_isForeground && mounted) {
       unawaited(_socketService.connect());
       unawaited(_loadMessages());
+      unawaited(_refreshBlockStatus());
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+
     _readTimer?.cancel();
+
     _socketService.dispose();
     _messageController.dispose();
     _scrollController.dispose();
+
     super.dispose();
   }
+
+  // ======================================================
+  // Blocking and reporting
+  // ======================================================
+
+  Future<void> _refreshBlockStatus() async {
+    if (!mounted) return;
+
+    if (_checkingBlockStatus || _changingBlock) {
+      _blockRefreshPending = true;
+      return;
+    }
+
+    final version = ++_blockStatusVersion;
+
+    setState(() {
+      _checkingBlockStatus = true;
+      _blockStatusError = null;
+    });
+
+    try {
+      final data = await ModerationService.getBlockStatus(
+        userId: _otherUser.id,
+      );
+
+      if (!mounted || version != _blockStatusVersion) {
+        return;
+      }
+
+      if (data['isBlocked'] is! bool || data['blockedByMe'] is! bool) {
+        throw const FormatException('Invalid blocking status');
+      }
+
+      final blockedByMe = data['blockedByMe'] == true;
+
+      final isBlocked = data['isBlocked'] == true || blockedByMe;
+
+      setState(() {
+        _blockedByMe = blockedByMe;
+        _isBlocked = isBlocked;
+        _blockStatusReady = true;
+      });
+
+      if (isBlocked) {
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
+    } catch (error) {
+      if (!mounted || version != _blockStatusVersion) {
+        return;
+      }
+
+      setState(() {
+        _blockStatusReady = false;
+        _blockStatusError = _errorText(error);
+      });
+    } finally {
+      if (mounted && version == _blockStatusVersion) {
+        setState(() {
+          _checkingBlockStatus = false;
+        });
+
+        if (_blockRefreshPending && !_changingBlock) {
+          _blockRefreshPending = false;
+
+          unawaited(_refreshBlockStatus());
+        }
+      }
+    }
+  }
+
+  Future<void> _reportUser() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    await ReportDialog.show(
+      context,
+      targetType: 'USER',
+      targetId: _otherUser.id,
+      targetLabel: _otherUser.fullName,
+    );
+  }
+
+  Future<void> _toggleBlock() async {
+    if (_changingBlock ||
+        _checkingBlockStatus ||
+        !_blockStatusReady ||
+        _isSending) {
+      return;
+    }
+
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    final wasBlockedByMe = _blockedByMe;
+
+    setState(() {
+      _changingBlock = true;
+    });
+
+    try {
+      final changed = await BlockUserDialog.show(
+        context,
+        userId: _otherUser.id,
+        userName: _otherUser.fullName,
+        blockedByMe: wasBlockedByMe,
+      );
+
+      if (!mounted) return;
+
+      if (changed) {
+        setState(() {
+          // Disable messaging until the server confirms
+          // the latest relationship.
+          _blockedByMe = !wasBlockedByMe;
+          _isBlocked = true;
+          _blockStatusReady = false;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _changingBlock = false;
+          _blockRefreshPending = false;
+        });
+
+        await _refreshBlockStatus();
+      }
+    }
+  }
+
+  Future<void> _handleMenuAction(String action) async {
+    switch (action) {
+      case 'report':
+        await _reportUser();
+        break;
+
+      case 'block':
+        await _toggleBlock();
+        break;
+
+      case 'refresh':
+        await _refreshBlockStatus();
+        break;
+    }
+  }
+
+  // ======================================================
+  // Message synchronization
+  // ======================================================
 
   int _compareMessages(ChatMessage a, ChatMessage b) {
     final result = b.createdAt.compareTo(a.createdAt);
@@ -132,7 +322,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!mounted) return;
 
     if (_isFetching) {
-      if (!loadMore) _refreshPending = true;
+      if (!loadMore) {
+        _refreshPending = true;
+      }
+
       return;
     }
 
@@ -158,7 +351,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
       setState(() {
         _mergeMessages(result.messages);
+
         _page = result.pagination.currentPage;
+
         _hasNextPage = result.pagination.hasNextPage;
       });
 
@@ -179,6 +374,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
         if (_refreshPending) {
           _refreshPending = false;
+
           unawaited(_loadMessages());
         }
       }
@@ -266,6 +462,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (target == null) return;
 
     final targetId = target.id;
+
     var succeeded = false;
 
     _isMarkingRead = true;
@@ -300,7 +497,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _sendMessage() async {
     final content = _messageController.text.trim();
 
-    if (_isSending || content.isEmpty) return;
+    if (_isSending || content.isEmpty || !_canSendMessages) {
+      return;
+    }
 
     setState(() {
       _isSending = true;
@@ -326,11 +525,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } catch (error) {
       if (!mounted) return;
 
+      // Refresh the authoritative blocking status after
+      // a rejected send, including a block created
+      // by the other participant.
+      setState(() {
+        _blockStatusReady = false;
+      });
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(_errorText(error)), backgroundColor: Colors.red),
       );
 
       unawaited(_loadMessages());
+      unawaited(_refreshBlockStatus());
     } finally {
       if (mounted) {
         setState(() {
@@ -356,6 +563,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
   }
 
+  // ======================================================
+  // Formatting
+  // ======================================================
+
   String _errorText(Object error) {
     return error.toString().replaceFirst('Exception: ', '');
   }
@@ -368,8 +579,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   String _formatTime(DateTime value) {
     final date = value.toLocal();
+
     final hour = date.hour % 12 == 0 ? 12 : date.hour % 12;
+
     final minute = date.minute.toString().padLeft(2, '0');
+
     final period = date.hour >= 12 ? 'PM' : 'AM';
 
     return '$hour:$minute $period';
@@ -379,11 +593,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final date = value.toLocal();
     final now = DateTime.now();
 
-    if (_sameDay(date, now)) return 'Today';
+    if (_sameDay(date, now)) {
+      return 'Today';
+    }
 
     final yesterday = DateTime(now.year, now.month, now.day - 1);
 
-    if (_sameDay(date, yesterday)) return 'Yesterday';
+    if (_sameDay(date, yesterday)) {
+      return 'Yesterday';
+    }
 
     return '${date.day}/${date.month}/${date.year}';
   }
@@ -396,6 +614,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         first.month == second.month &&
         first.day == second.day;
   }
+
+  // ======================================================
+  // Message interface
+  // ======================================================
 
   Widget _buildMessage(ChatMessage message) {
     final isMine = message.senderId == widget.currentUserId;
@@ -478,7 +700,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               const Icon(Icons.chat_bubble_outline, size: 58, color: _muted),
               const SizedBox(height: 16),
               Text(
-                _error ?? 'Start the conversation!',
+                _error ??
+                    (_isBlocked
+                        ? 'No previous messages.'
+                        : 'Start the conversation!'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: _muted),
               ),
@@ -547,7 +772,122 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  // ======================================================
+  // Blocking restriction interface
+  // ======================================================
+
+  Widget _buildRestrictedComposer() {
+    final checking = _checkingBlockStatus || _changingBlock;
+
+    final hasError =
+        !_blockStatusReady && _blockStatusError != null && !checking;
+
+    final colors = Theme.of(context).colorScheme;
+
+    String title;
+    String description;
+
+    IconData icon;
+
+    if (checking) {
+      title = 'Checking messaging availability';
+      description = 'Please wait a moment.';
+      icon = Icons.sync;
+    } else if (hasError) {
+      title = 'Messaging status unavailable';
+      description = _blockStatusError!;
+      icon = Icons.error_outline;
+    } else if (!_blockStatusReady) {
+      title = 'Checking conversation';
+      description = 'Messaging will be available after verification.';
+      icon = Icons.info_outline;
+    } else if (_blockedByMe) {
+      title = 'You blocked this user';
+      description =
+          'Unblock this user to allow messaging again, '
+          'provided no other restriction is active.';
+      icon = Icons.block;
+    } else {
+      title = 'Messaging unavailable';
+      description = 'New messages cannot be sent in this conversation.';
+      icon = Icons.block;
+    }
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: Color(0xFFE9ECF2))),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (checking)
+                  const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  Icon(icon, color: hasError ? colors.error : _muted),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: _text,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        description,
+                        style: const TextStyle(color: _muted, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (!checking && _blockStatusReady && _blockedByMe) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _isSending ? null : _toggleBlock,
+                  icon: const Icon(Icons.person_add_alt_1_outlined),
+                  label: const Text('Unblock user'),
+                ),
+              ),
+            ],
+            if (hasError) ...[
+              const SizedBox(height: 12),
+              TextButton.icon(
+                onPressed: _refreshBlockStatus,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildComposer() {
+    if (!_canSendMessages) {
+      return _buildRestrictedComposer();
+    }
+
     return SafeArea(
       top: false,
       child: Container(
@@ -582,7 +922,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 backgroundColor: _primary,
                 foregroundColor: Colors.white,
               ),
-              onPressed: _isSending || _messageController.text.trim().isEmpty
+              onPressed:
+                  _isSending ||
+                      !_canSendMessages ||
+                      _messageController.text.trim().isEmpty
                   ? null
                   : _sendMessage,
               icon: _isSending
@@ -602,6 +945,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
     );
   }
+
+  // ======================================================
+  // Main screen
+  // ======================================================
 
   @override
   Widget build(BuildContext context) {
@@ -638,6 +985,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   ),
                   Text(
                     '@${_otherUser.username}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, color: _muted),
                   ),
                 ],
@@ -651,8 +1000,62 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             onPressed: () {
               unawaited(_socketService.connect());
               unawaited(_loadMessages());
+              unawaited(_refreshBlockStatus());
             },
             icon: const Icon(Icons.refresh),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Conversation options',
+            onSelected: (action) {
+              unawaited(_handleMenuAction(action));
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem<String>(
+                value: 'report',
+                child: Row(
+                  children: [
+                    Icon(Icons.flag_outlined),
+                    SizedBox(width: 12),
+                    Text('Report user'),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'block',
+                enabled:
+                    _blockStatusReady &&
+                    !_checkingBlockStatus &&
+                    !_changingBlock &&
+                    !_isSending,
+                child: Row(
+                  children: [
+                    Icon(
+                      _blockedByMe
+                          ? Icons.person_add_alt_1_outlined
+                          : Icons.block,
+                      color: _blockedByMe ? _primary : Colors.red,
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      _blockedByMe ? 'Unblock user' : 'Block user',
+                      style: TextStyle(
+                        color: _blockedByMe ? _primary : Colors.red,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'refresh',
+                child: Row(
+                  children: [
+                    Icon(Icons.sync),
+                    SizedBox(width: 12),
+                    Text('Refresh status'),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),

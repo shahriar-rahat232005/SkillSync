@@ -12,6 +12,9 @@ class Conversation {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  final bool isBlocked;
+  final bool blockedByMe;
+
   const Conversation({
     required this.id,
     required this.firstUserId,
@@ -23,9 +26,13 @@ class Conversation {
     this.lastMessageAt,
     required this.createdAt,
     required this.updatedAt,
+    this.isBlocked = false,
+    this.blockedByMe = false,
   });
 
   bool get hasUnreadMessages => unreadCount > 0;
+
+  bool get canSendMessages => !isBlocked && !blockedByMe;
 
   ChatUser otherUser(String currentUserId) {
     if (currentUserId == firstUserId) {
@@ -40,6 +47,8 @@ class Conversation {
   }
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
+    final blockedByMe = json['blockedByMe'] == true;
+
     return Conversation(
       id: json['id'] as String,
       firstUserId: json['firstUserId'] as String,
@@ -61,6 +70,8 @@ class Conversation {
           : DateTime.parse(json['lastMessageAt'] as String),
       createdAt: DateTime.parse(json['createdAt'] as String),
       updatedAt: DateTime.parse(json['updatedAt'] as String),
+      isBlocked: json['isBlocked'] == true || blockedByMe,
+      blockedByMe: blockedByMe,
     );
   }
 }

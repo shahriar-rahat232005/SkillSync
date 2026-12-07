@@ -51,6 +51,30 @@ enum ModerationAction {
   RESTORE_USER
   HIDE_PROJECT
   RESTORE_PROJECT
+  RESOLVE_REPORT
+  DISMISS_REPORT
+}
+
+enum ReportTargetType {
+  USER
+  PROJECT
+}
+
+enum ReportReason {
+  SPAM
+  HARASSMENT
+  INAPPROPRIATE_CONTENT
+  FRAUD
+  IMPERSONATION
+  MISLEADING_INFORMATION
+  OTHER
+}
+
+enum ReportStatus {
+  PENDING
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
 }
 
 model User {
@@ -120,6 +144,15 @@ model User {
   // Administrative moderation history
   moderationActions ModerationLog[] @relation("ModerationAdministrator")
 
+  // Reporting relationships
+  submittedReports Report[] @relation("ReportReporter")
+  receivedReports  Report[] @relation("ReportedUser")
+  reviewedReports  Report[] @relation("ReportReviewer")
+
+  // User blocking relationships
+  blockedUsers UserBlock[] @relation("BlockInitiator")
+  blockedBy    UserBlock[] @relation("BlockedUser")
+
   @@index([isSuspended])
 }
 
@@ -161,6 +194,9 @@ model Project {
   ratings        Rating[]
   notifications  Notification[]
   attachments    ProjectAttachment[]
+
+  // Reports submitted against this project
+  reports Report[] @relation("ReportedProject")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -387,4 +423,69 @@ model ModerationLog {
   @@index([adminId, createdAt])
   @@index([targetId, createdAt])
   @@index([action, createdAt])
+}
+
+// Reports submitted against users or projects.
+model Report {
+  id          String           @id @default(cuid())
+  targetType  ReportTargetType
+  targetId    String
+  reason      ReportReason
+  description String?          @db.Text
+  status      ReportStatus     @default(PENDING)
+
+  // Preserve the original target identity even
+  // when the reported user or project is deleted.
+  targetLabel String @db.VarChar(191)
+
+  // Unique while the report remains active.
+  // Cleared when the report is resolved or dismissed.
+  activeKey String? @unique @db.VarChar(191)
+
+  // Reporter information.
+  reporterId String?
+  reporter   User?   @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: SetNull)
+
+  // Reported user, when targetType is USER.
+  reportedUserId String?
+  reportedUser   User?   @relation("ReportedUser", fields: [reportedUserId], references: [id], onDelete: SetNull)
+
+  // Reported project, when targetType is PROJECT.
+  reportedProjectId String?
+  reportedProject   Project? @relation("ReportedProject", fields: [reportedProjectId], references: [id], onDelete: SetNull)
+
+  // Administrator responsible for reviewing the report.
+  reviewedById String?
+  reviewedBy   User?   @relation("ReportReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  reviewNote String?   @db.Text
+  reviewedAt DateTime?
+  resolvedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([reporterId, createdAt])
+  @@index([targetType, targetId])
+  @@index([reportedUserId, status])
+  @@index([reportedProjectId, status])
+  @@index([reviewedById])
+  @@index([status, createdAt])
+}
+
+// Directional user blocking relationships.
+model UserBlock {
+  id String @id @default(cuid())
+
+  blockerId String
+  blocker   User   @relation("BlockInitiator", fields: [blockerId], references: [id], onDelete: Cascade)
+
+  blockedUserId String
+  blockedUser   User   @relation("BlockedUser", fields: [blockedUserId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([blockerId, blockedUserId])
+  @@index([blockerId, createdAt])
+  @@index([blockedUserId, createdAt])
 }

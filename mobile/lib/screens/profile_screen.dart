@@ -8,6 +8,8 @@ import '../services/session_recovery_service.dart';
 import '../services/api_service.dart';
 import 'edit_profile_screen.dart';
 import 'user_ratings_screen.dart';
+import 'moderation/my_reports_screen.dart';
+import 'moderation/blocked_users_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -50,8 +52,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         ),
       );
+
       if (!mounted || action == null) return;
+
       String? url;
+
       if (action == 'remove') {
         final confirmed = await showDialog<bool>(
           context: context,
@@ -69,19 +74,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ],
           ),
         );
+
         if (!mounted || confirmed != true) return;
+
         await MediaService.deleteProfileImage();
       } else {
         final media = await MediaPickerService.pickImage(
           source: action == 'camera' ? ImageSource.camera : ImageSource.gallery,
         );
+
         if (!mounted || media == null) return;
+
         url = await MediaService.uploadProfileImage(media);
       }
+
       if (!mounted) return;
+
       setState(() {
         _profileFuture = Future.value({...user, 'profileImageUrl': url});
       });
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -93,6 +105,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     } on ApiException catch (error) {
       if (!mounted) return;
+
       if (error.statusCode == 401 ||
           error.code == 'EMAIL_VERIFICATION_REQUIRED') {
         await SessionRecoveryService.recover(
@@ -106,13 +119,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
     } catch (_) {
       if (!mounted) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Unable to update profile picture. Please try again.'),
         ),
       );
     } finally {
-      if (mounted) setState(() => _mediaBusy = false);
+      if (mounted) {
+        setState(() => _mediaBusy = false);
+      }
     }
   }
 
@@ -147,6 +163,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _profileFuture = Future.value(updatedUser);
       });
     }
+  }
+
+  Future<void> _openMyReports() async {
+    if (_mediaBusy) return;
+
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => const MyReportsScreen()),
+    );
+  }
+
+  Future<void> _openBlockedUsers() async {
+    if (_mediaBusy) return;
+
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => const BlockedUsersScreen()),
+    );
   }
 
   @override
@@ -225,6 +259,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             return RefreshIndicator(
               onRefresh: () async {
                 if (_mediaBusy) return;
+
                 setState(() {
                   _profileFuture = ApiService.getCurrentUser();
                 });
@@ -409,6 +444,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     label: 'Member Since',
                     value: createdAt,
                   ),
+
+                  // Safety and privacy.
+                  const SizedBox(height: 24),
+
+                  const Text(
+                    'Safety & Privacy',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  _buildNavigationCard(
+                    icon: Icons.flag_outlined,
+                    title: 'My Reports',
+                    subtitle: 'View your reports and their review status',
+                    onTap: _openMyReports,
+                  ),
+
+                  _buildNavigationCard(
+                    icon: Icons.block_outlined,
+                    title: 'Blocked Users',
+                    subtitle: 'Manage users you have blocked',
+                    onTap: _openBlockedUsers,
+                  ),
+
+                  const SizedBox(height: 16),
                 ],
               ),
             );
@@ -506,6 +567,70 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildNavigationCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: _mediaBusy ? null : onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8EDFF),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, color: const Color(0xFF3157D5), size: 23),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF172033),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: Color(0xFF687386),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
