@@ -1,0 +1,23 @@
+{
+  "tensorflow_version": "2.22.0",
+  "numpy_version": "2.5.5",
+  "random_seed": 42,
+  "sample_count": 20000,
+  "training_samples": 16000,
+  "validation_samples": 2000,
+  "test_samples": 2000,
+  "epochs_completed": 26,
+  "test_loss": 3.975559593527578e-05,
+  "test_mae": 0.0045012617483735085,
+  "tflite_mae": 0.0045012617483735085,
+  "conversion_error": 1.7881393432617188e-07,
+  "model_size_bytes": 3396,
+  "scenario_results": {
+    "Excellent match": 87.79,
+    "Good match": 76.37,
+    "Moderate match": 49.19,
+    "Poor match": 19.54,
+    "Very poor match": 6.67
+  },
+  "training_data_type": "synthetic"
+}

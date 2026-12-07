@@ -1,0 +1,38 @@
+{
+  "model_name": "SkillSync Project Recommendation",
+  "model_version": "1.0.0",
+  "model_file": "project_recommendation.tflite",
+  "training_data": "synthetic",
+  "input_shape": [
+    1,
+    5
+  ],
+  "output_shape": [
+    1,
+    1
+  ],
+  "input_dtype": "float32",
+  "output_dtype": "float32",
+  "input_range": [
+    0.0,
+    1.0
+  ],
+  "output_range": [
+    0.0,
+    1.0
+  ],
+  "features": [
+    "skill_coverage",
+    "skill_similarity",
+    "category_preference",
+    "team_capacity",
+    "deadline_suitability"
+  ],
+  "target_weights": [
+    0.5,
+    0.20000000298023224,
+    0.15000000596046448,
+    0.10000000149011612,
+    0.05000000074505806
+  ]
+}

@@ -486,6 +486,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 iconBackgroundColor: Colors.white24,
                 onTap: () => _showComingSoon(context, 'Partner discovery'),
               ),
+              const SizedBox(height: 14),
+
+              // Personalized project recommendations.
+              _FeatureCard(
+                icon: Icons.psychology_outlined,
+                title: 'Recommended Projects',
+                description:
+                    'Discover personalized projects based on your skills '
+                    'and collaboration activity.',
+                buttonLabel: 'View recommendations',
+                backgroundColor: const Color(0xFF087F8C),
+                iconBackgroundColor: Colors.white24,
+                onTap: () {
+                  Navigator.pushNamed(context, '/recommended-projects');
+                },
+              ),
+              const SizedBox(height: 14),
+
+              // Generative AI Assistant.
+              _FeatureCard(
+                icon: Icons.auto_awesome_rounded,
+                title: 'SkillSync AI',
+                description:
+                    'Generate project ideas, improve descriptions, '
+                    'discover required skills and plan your projects.',
+                buttonLabel: 'Open AI assistant',
+                backgroundColor: const Color(0xFF6941C6),
+                iconBackgroundColor: Colors.white24,
+                onTap: () {
+                  Navigator.pushNamed(context, '/ai-assistant');
+                },
+              ),
               const SizedBox(height: 28),
 
               // Project categories.

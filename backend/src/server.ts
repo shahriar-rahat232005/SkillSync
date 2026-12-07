@@ -13,6 +13,7 @@ import ratingRoutes from "./routes/rating.routes";
 import chatRoutes from "./routes/chat.routes";
 import notificationRoutes from "./routes/notification.routes";
 import mediaRoutes from "./routes/media.routes";
+import aiRoutes from "./routes/ai.routes";
 
 import { initializeSocket } from "./sockets/socket";
 
@@ -56,6 +57,7 @@ app.use("/api", commentRoutes);
 app.use("/api", ratingRoutes);
 app.use("/api", chatRoutes);
 app.use("/api", notificationRoutes);
+app.use("/api/ai", aiRoutes);
 
 // Start the shared HTTP server.
 httpServer.listen(PORT, () => {
