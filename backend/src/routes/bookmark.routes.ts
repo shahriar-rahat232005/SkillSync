@@ -1,11 +1,15 @@
-
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
+
 import {
   authenticate,
   requireVerifiedEmail,
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware";
+
+import {
+  requireVisibleProject,
+} from "../middleware/project-moderation.middleware";
 
 const router = Router();
 
@@ -14,13 +18,17 @@ router.post(
   "/projects/:id/bookmark",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
       const userId = req.userId!;
 
       const project = await prisma.project.findUnique({
-        where: { id: projectId },
+        where: {
+          id: projectId,
+          isHidden: false,
+        },
         select: { id: true },
       });
 
@@ -65,7 +73,8 @@ router.post(
 
       res.status(500).json({
         success: false,
-        message: "An unexpected error occurred while bookmarking the project",
+        message:
+          "An unexpected error occurred while bookmarking the project",
       });
     }
   },
@@ -76,6 +85,7 @@ router.delete(
   "/projects/:id/bookmark",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -85,6 +95,9 @@ router.delete(
         where: {
           userId,
           projectId,
+          project: {
+            isHidden: false,
+          },
         },
       });
 
@@ -108,13 +121,14 @@ router.delete(
 
       res.status(500).json({
         success: false,
-        message: "An unexpected error occurred while removing the bookmark",
+        message:
+          "An unexpected error occurred while removing the bookmark",
       });
     }
   },
 );
 
-// 3. Get all bookmarked projects of the logged-in user.
+// 3. Get all visible bookmarked projects.
 router.get(
   "/bookmarks/me",
   authenticate,
@@ -124,9 +138,17 @@ router.get(
       const bookmarks = await prisma.bookmark.findMany({
         where: {
           userId: req.userId!,
+          project: {
+            isHidden: false,
+          },
         },
         include: {
           project: {
+            omit: {
+              moderationReason: true,
+              hiddenAt: true,
+              isHidden: true,
+            },
             include: {
               owner: {
                 select: {
@@ -166,24 +188,29 @@ router.get(
 
       res.status(500).json({
         success: false,
-        message: "An unexpected error occurred while retrieving bookmarks",
+        message:
+          "An unexpected error occurred while retrieving bookmarks",
       });
     }
   },
 );
 
-// 4. Check whether a project is bookmarked.
+// 4. Check whether a visible project is bookmarked.
 router.get(
   "/projects/:id/bookmark",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
       const userId = req.userId!;
 
       const project = await prisma.project.findUnique({
-        where: { id: projectId },
+        where: {
+          id: projectId,
+          isHidden: false,
+        },
         select: { id: true },
       });
 
@@ -216,7 +243,8 @@ router.get(
 
       res.status(500).json({
         success: false,
-        message: "An unexpected error occurred while checking bookmark status",
+        message:
+          "An unexpected error occurred while checking bookmark status",
       });
     }
   },

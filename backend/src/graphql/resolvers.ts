@@ -139,15 +139,24 @@ function buildPagination(
   };
 }
 
+// All regular GraphQL project listings exclude
+// projects hidden by an administrator.
 async function getProjectPage(
   where: Prisma.ProjectWhereInput,
   page: number,
   limit: number,
 ) {
+  const visibleWhere: Prisma.ProjectWhereInput = {
+    AND: [
+      where,
+      { isHidden: false },
+    ],
+  };
+
   const [projects, total] =
     await prisma.$transaction([
       prisma.project.findMany({
-        where,
+        where: visibleWhere,
         select: projectSelect,
 
         orderBy: [
@@ -160,7 +169,7 @@ async function getProjectPage(
       }),
 
       prisma.project.count({
-        where,
+        where: visibleWhere,
       }),
     ]);
 
@@ -195,6 +204,7 @@ export const resolvers = {
           role: true,
           isEmailVerified: true,
           isPhoneVerified: true,
+          isSuspended: true,
           profileImageUrl: true,
           createdAt: true,
 
@@ -220,7 +230,22 @@ export const resolvers = {
         );
       }
 
-      const { userSkills, ...profile } = user;
+      if (user.isSuspended) {
+        throw new GraphQLError(
+          "Your account has been suspended.",
+          {
+            extensions: {
+              code: "ACCOUNT_SUSPENDED",
+            },
+          },
+        );
+      }
+
+      const {
+        userSkills,
+        isSuspended: _isSuspended,
+        ...profile
+      } = user;
 
       return {
         ...profile,
@@ -254,7 +279,7 @@ export const resolvers = {
       const conditions:
         Prisma.ProjectWhereInput[] = [];
 
-          if (filter.search) {
+      if (filter.search) {
         conditions.push({
           OR: [
             {
@@ -303,6 +328,7 @@ export const resolvers = {
 
       const where: Prisma.ProjectWhereInput = {
         status: "OPEN",
+        isHidden: false,
         AND: conditions,
       };
 
@@ -327,9 +353,11 @@ export const resolvers = {
         );
       }
 
+      // Hidden projects are treated as unavailable.
       return prisma.project.findUnique({
         where: {
           id: result.data,
+          isHidden: false,
         },
         select: projectSelect,
       });
@@ -345,6 +373,7 @@ export const resolvers = {
 
       return getProjectPage(
         {
+          isHidden: false,
           bookmarks: {
             some: {
               userId: context.userId,

@@ -1,21 +1,31 @@
-
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { ProjectStatus } from "../generated/prisma/enums";
+
 import {
   authenticate,
   requireVerifiedEmail,
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware";
+
+import {
+  requireVisibleProject,
+} from "../middleware/project-moderation.middleware";
+
 import {
   createRatingSchema,
   updateRatingSchema,
 } from "../validators/rating.validator";
+
 import {
   checkRatingEligibility,
 } from "../utils/rating-eligibility";
 
-import { createActivityNotification, publishActivityNotification } from "../services/notification.service";
+import {
+  createActivityNotification,
+  publishActivityNotification,
+} from "../services/notification.service";
+
 import { emitRatingChanged } from "../sockets/chat.socket";
 
 const router = Router();
@@ -58,13 +68,17 @@ router.get(
   "/projects/:id/rating-candidates",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
       const userId = req.userId!;
 
       const project = await prisma.project.findUnique({
-        where: { id: projectId },
+        where: {
+          id: projectId,
+          isHidden: false,
+        },
         select: {
           id: true,
           title: true,
@@ -124,6 +138,9 @@ router.get(
         where: {
           projectId,
           reviewerId: userId,
+          project: {
+            isHidden: false,
+          },
         },
         select: {
           id: true,
@@ -179,6 +196,7 @@ router.post(
   "/projects/:id/ratings",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const validation = createRatingSchema.safeParse(
@@ -217,31 +235,79 @@ router.post(
         return;
       }
 
-      const { rating, notification } = await prisma.$transaction(async (tx) => {
-      const rating = await tx.rating.create({
-        data: {
-          projectId,
-          reviewerId,
-          recipientId,
-          score,
-          review: review || null,
-        },
-        include: ratingInclude,
+      const result = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT id
+          FROM Project
+          WHERE id = ${projectId}
+          FOR UPDATE
+        `;
+
+        const project = await tx.project.findUnique({
+          where: {
+            id: projectId,
+            isHidden: false,
+          },
+          select: {
+            id: true,
+          },
+        });
+
+        if (!project) {
+          return null;
+        }
+
+        const rating = await tx.rating.create({
+          data: {
+            projectId,
+            reviewerId,
+            recipientId,
+            score,
+            review: review || null,
+          },
+          include: ratingInclude,
+        });
+
+        const notification =
+          await createActivityNotification(tx, {
+            type: "NEW_RATING",
+            title: "New collaborator rating",
+            content:
+              `${rating.reviewer.fullName} rated you for ${rating.project.title}.`,
+            recipientId,
+            actorId: reviewerId,
+            projectId,
+          });
+
+        return {
+          rating,
+          notification,
+        };
       });
 
-      const notification = await createActivityNotification(tx, {
-        type: "NEW_RATING", title: "New collaborator rating",
-        content: `${rating.reviewer.fullName} rated you for ${rating.project.title}.`,
-        recipientId, actorId: reviewerId, projectId,
-      });
-      return { rating, notification };
-      });
-      publishActivityNotification(notification);
-      emitRatingChanged([reviewerId, recipientId], projectId, recipientId);
+      if (!result) {
+        res.status(404).json({
+          success: false,
+          code: "PROJECT_NOT_FOUND",
+          message: "Project not found",
+        });
+        return;
+      }
+
+      publishActivityNotification(result.notification);
+
+      emitRatingChanged(
+        [reviewerId, recipientId],
+        projectId,
+        recipientId,
+      );
+
       res.status(201).json({
         success: true,
         message: "Rating submitted successfully",
-        data: { rating },
+        data: {
+          rating: result.rating,
+        },
       });
     } catch (error) {
       if (hasErrorCode(error, "P2002")) {
@@ -293,7 +359,12 @@ router.patch(
       const ratingId = req.params.id as string;
 
       const existingRating = await prisma.rating.findUnique({
-        where: { id: ratingId },
+        where: {
+          id: ratingId,
+          project: {
+            isHidden: false,
+          },
+        },
         select: {
           id: true,
           reviewerId: true,
@@ -334,23 +405,62 @@ router.patch(
 
       const { score, review } = validation.data;
 
-      const rating = await prisma.rating.update({
-        where: {
-          id: ratingId,
-          reviewerId: req.userId!,
-        },
-        data: {
-          ...(score !== undefined
-            ? { score }
-            : {}),
-          ...(review !== undefined
-            ? { review: review || null }
-            : {}),
-        },
-        include: ratingInclude,
+      const rating = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT id
+          FROM Project
+          WHERE id = ${existingRating.projectId}
+          FOR UPDATE
+        `;
+
+        const project = await tx.project.findUnique({
+          where: {
+            id: existingRating.projectId,
+            isHidden: false,
+          },
+          select: {
+            id: true,
+          },
+        });
+
+        if (!project) {
+          return null;
+        }
+
+        return tx.rating.update({
+          where: {
+            id: ratingId,
+            reviewerId: req.userId!,
+            project: {
+              isHidden: false,
+            },
+          },
+          data: {
+            ...(score !== undefined
+              ? { score }
+              : {}),
+            ...(review !== undefined
+              ? { review: review || null }
+              : {}),
+          },
+          include: ratingInclude,
+        });
       });
 
-      emitRatingChanged([rating.reviewerId, rating.recipientId], rating.projectId, rating.recipientId);
+      if (!rating) {
+        res.status(404).json({
+          success: false,
+          message: "Rating not found",
+        });
+        return;
+      }
+
+      emitRatingChanged(
+        [rating.reviewerId, rating.recipientId],
+        rating.projectId,
+        rating.recipientId,
+      );
+
       res.status(200).json({
         success: true,
         message: "Rating updated successfully",
@@ -385,7 +495,12 @@ router.delete(
       const ratingId = req.params.id as string;
 
       const rating = await prisma.rating.findUnique({
-        where: { id: ratingId },
+        where: {
+          id: ratingId,
+          project: {
+            isHidden: false,
+          },
+        },
         select: {
           id: true,
           reviewerId: true,
@@ -410,11 +525,23 @@ router.delete(
         return;
       }
 
-      const result = await prisma.rating.deleteMany({
-        where: {
-          id: ratingId,
-          reviewerId: req.userId!,
-        },
+      const result = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT id
+          FROM Project
+          WHERE id = ${rating.projectId}
+          FOR UPDATE
+        `;
+
+        return tx.rating.deleteMany({
+          where: {
+            id: ratingId,
+            reviewerId: req.userId!,
+            project: {
+              isHidden: false,
+            },
+          },
+        });
       });
 
       if (result.count === 0) {
@@ -425,7 +552,12 @@ router.delete(
         return;
       }
 
-      emitRatingChanged([rating.reviewerId, rating.recipientId], rating.projectId, rating.recipientId);
+      emitRatingChanged(
+        [rating.reviewerId, rating.recipientId],
+        rating.projectId,
+        rating.recipientId,
+      );
+
       res.status(200).json({
         success: true,
         message: "Rating deleted successfully",
@@ -442,6 +574,7 @@ router.delete(
 );
 
 // 5. Get received ratings and rating summary.
+// Ratings associated with hidden projects are excluded.
 router.get(
   "/users/:id/ratings",
   authenticate,
@@ -474,7 +607,9 @@ router.get(
       const result = await prisma.$transaction(
         async (tx) => {
           const user = await tx.user.findUnique({
-            where: { id: recipientId },
+            where: {
+              id: recipientId,
+            },
             select: publicUserSelect,
           });
 
@@ -482,7 +617,12 @@ router.get(
             return null;
           }
 
-          const where = { recipientId };
+          const where = {
+            recipientId,
+            project: {
+              isHidden: false,
+            },
+          };
 
           const summary = await tx.rating.aggregate({
             where,

@@ -28,6 +28,7 @@ export async function authenticateSocket(
         "AUTH_TOKEN_REQUIRED",
       ),
     );
+
     return;
   }
 
@@ -43,6 +44,7 @@ export async function authenticateSocket(
         "INVALID_AUTH_TOKEN",
       ),
     );
+
     return;
   }
 
@@ -56,6 +58,7 @@ export async function authenticateSocket(
         id: true,
         email: true,
         isEmailVerified: true,
+        isSuspended: true,
       },
     });
 
@@ -67,6 +70,19 @@ export async function authenticateSocket(
           "USER_NOT_FOUND",
         ),
       );
+
+      return;
+    }
+
+    // Reject connections from suspended accounts.
+    if (user.isSuspended) {
+      next(
+        createSocketAuthError(
+          "Your account has been suspended. Please contact an administrator.",
+          "ACCOUNT_SUSPENDED",
+        ),
+      );
+
       return;
     }
 
@@ -78,6 +94,7 @@ export async function authenticateSocket(
           "EMAIL_VERIFICATION_REQUIRED",
         ),
       );
+
       return;
     }
 
@@ -92,6 +109,7 @@ export async function authenticateSocket(
           "INVALID_AUTH_TOKEN",
         ),
       );
+
       return;
     }
 
@@ -109,6 +127,7 @@ export async function authenticateSocket(
         "AUTHENTICATION_ERROR",
       ),
     );
+
     return;
   }
 

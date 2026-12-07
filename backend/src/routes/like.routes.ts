@@ -1,10 +1,15 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
+
 import {
   authenticate,
   requireVerifiedEmail,
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware";
+
+import {
+  requireVisibleProject,
+} from "../middleware/project-moderation.middleware";
 
 import { getIO } from "../sockets/socket";
 import { getProjectRoom } from "../sockets/project.socket";
@@ -29,18 +34,22 @@ function emitLikeUpdate(projectId: string): void {
   }
 }
 
-// 1. Like a project.
+// 1. Like a visible project.
 router.post(
   "/projects/:id/like",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
       const userId = req.userId!;
 
       const project = await prisma.project.findUnique({
-        where: { id: projectId },
+        where: {
+          id: projectId,
+          isHidden: false,
+        },
         select: {
           id: true,
           ownerId: true,
@@ -56,8 +65,34 @@ router.post(
         return;
       }
 
-      const { like, totalLikes, notification } =
-        await prisma.$transaction(async (tx) => {
+      const result = await prisma.$transaction(
+        async (tx) => {
+          // Lock the project to prevent a concurrent
+          // visibility change during the like operation.
+          await tx.$queryRaw`
+            SELECT id
+            FROM Project
+            WHERE id = ${projectId}
+            FOR UPDATE
+          `;
+
+          const visibleProject =
+            await tx.project.findUnique({
+              where: {
+                id: projectId,
+                isHidden: false,
+              },
+              select: {
+                id: true,
+                ownerId: true,
+                title: true,
+              },
+            });
+
+          if (!visibleProject) {
+            return null;
+          }
+
           const like = await tx.like.create({
             data: {
               userId,
@@ -79,8 +114,8 @@ router.post(
               type: "PROJECT_LIKE",
               title: "New project like",
               content:
-                `${actor.fullName} liked your project ${project.title}.`,
-              recipientId: project.ownerId,
+                `${actor.fullName} liked your project ${visibleProject.title}.`,
+              recipientId: visibleProject.ownerId,
               actorId: userId,
               projectId,
             });
@@ -90,18 +125,29 @@ router.post(
             totalLikes,
             notification,
           };
+        },
+      );
+
+      if (!result) {
+        res.status(404).json({
+          success: false,
+          code: "PROJECT_NOT_FOUND",
+          message: "Project not found",
         });
+        return;
+      }
 
       emitLikeUpdate(projectId);
-      publishActivityNotification(notification);
+
+      publishActivityNotification(result.notification);
 
       res.status(201).json({
         success: true,
         message: "Project liked successfully",
         data: {
-          like,
+          like: result.like,
           isLiked: true,
-          totalLikes,
+          totalLikes: result.totalLikes,
         },
       });
     } catch (error) {
@@ -129,31 +175,41 @@ router.post(
   },
 );
 
-// 2. Unlike a project.
+// 2. Unlike a visible project.
 router.delete(
   "/projects/:id/like",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
       const userId = req.userId!;
 
-      const project = await prisma.project.findUnique({
-        where: { id: projectId },
-        select: { id: true },
-      });
+      const operation = await prisma.$transaction(
+        async (tx) => {
+          // Prevent concurrent moderation changes.
+          await tx.$queryRaw`
+            SELECT id
+            FROM Project
+            WHERE id = ${projectId}
+            FOR UPDATE
+          `;
 
-      if (!project) {
-        res.status(404).json({
-          success: false,
-          message: "Project not found",
-        });
-        return;
-      }
+          const project = await tx.project.findUnique({
+            where: {
+              id: projectId,
+              isHidden: false,
+            },
+            select: {
+              id: true,
+            },
+          });
 
-      const { result, totalLikes } =
-        await prisma.$transaction(async (tx) => {
+          if (!project) {
+            return null;
+          }
+
           const result = await tx.like.deleteMany({
             where: {
               userId,
@@ -165,10 +221,23 @@ router.delete(
             where: { projectId },
           });
 
-          return { result, totalLikes };
-        });
+          return {
+            result,
+            totalLikes,
+          };
+        },
+      );
 
-      if (result.count === 0) {
+      if (!operation) {
+        res.status(404).json({
+          success: false,
+          code: "PROJECT_NOT_FOUND",
+          message: "Project not found",
+        });
+        return;
+      }
+
+      if (operation.result.count === 0) {
         res.status(404).json({
           success: false,
           message: "Like not found",
@@ -183,7 +252,7 @@ router.delete(
         message: "Project unliked successfully",
         data: {
           isLiked: false,
-          totalLikes,
+          totalLikes: operation.totalLikes,
         },
       });
     } catch (error) {
@@ -198,51 +267,69 @@ router.delete(
   },
 );
 
-// 3. Get the current user's like status and total project likes.
+// 3. Get the current user's like status
+// and total likes for a visible project.
 router.get(
   "/projects/:id/like",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
       const userId = req.userId!;
 
-      const project = await prisma.project.findUnique({
-        where: { id: projectId },
-        select: { id: true },
-      });
+      const result = await prisma.$transaction(
+        async (tx) => {
+          const project = await tx.project.findUnique({
+            where: {
+              id: projectId,
+              isHidden: false,
+            },
+            select: {
+              id: true,
+            },
+          });
 
-      if (!project) {
-        res.status(404).json({
-          success: false,
-          message: "Project not found",
-        });
-        return;
-      }
+          if (!project) {
+            return null;
+          }
 
-      const [like, totalLikes] =
-        await prisma.$transaction([
-          prisma.like.findUnique({
+          const like = await tx.like.findUnique({
             where: {
               userId_projectId: {
                 userId,
                 projectId,
               },
             },
-          }),
+          });
 
-          prisma.like.count({
+          const totalLikes = await tx.like.count({
             where: { projectId },
-          }),
-        ]);
+          });
+
+          return {
+            isLiked: like !== null,
+            totalLikes,
+          };
+        },
+      );
+
+      if (!result) {
+        res.status(404).json({
+          success: false,
+          code: "PROJECT_NOT_FOUND",
+          message: "Project not found",
+        });
+        return;
+      }
 
       res.status(200).json({
         success: true,
         message: "Like status retrieved successfully",
         data: {
-          isLiked: like !== null,
-          totalLikes,
+          isLiked: result.isLiked,
+          totalLikes: result.totalLikes,
         },
       });
     } catch (error) {

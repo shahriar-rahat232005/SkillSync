@@ -35,6 +35,8 @@ function endSocketSession(
     return;
   }
 
+  socket.data.isInitialized = false;
+
   socket.emit("auth:session-ended", {
     code,
     message,
@@ -98,6 +100,7 @@ async function isAuthorizedSocket(
       id: true,
       email: true,
       isEmailVerified: true,
+      isSuspended: true,
     },
   });
 
@@ -111,6 +114,17 @@ async function isAuthorizedSocket(
       socket,
       "USER_NOT_FOUND",
       "User account no longer exists.",
+    );
+
+    return false;
+  }
+
+  // Suspended users cannot subscribe to project events.
+  if (user.isSuspended) {
+    endSocketSession(
+      socket,
+      "ACCOUNT_SUSPENDED",
+      "Your account has been suspended.",
     );
 
     return false;
@@ -140,6 +154,23 @@ async function isAuthorizedSocket(
   socket.data.isEmailVerified = true;
 
   return true;
+}
+
+// Check whether a project exists and is publicly visible.
+async function isVisibleProject(
+  projectId: string,
+): Promise<boolean> {
+  const project = await prisma.project.findUnique({
+    where: {
+      id: projectId,
+      isHidden: false,
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  return project !== null;
 }
 
 // Count current project room subscriptions.
@@ -208,7 +239,7 @@ export function registerProjectSocket(
       });
   }
 
-  // Join a project room.
+  // Join a visible project room.
   socket.on("project:join", (projectId: unknown) => {
     if (!isValidProjectId(projectId)) {
       socket.emit("project:error", {
@@ -228,43 +259,36 @@ export function registerProjectSocket(
 
       const room = getProjectRoom(projectId);
 
-      // Avoid duplicate room subscriptions.
-      if (socket.rooms.has(room)) {
-        socket.emit("project:joined", {
-          projectId,
-        });
-
-        return;
-      }
-
-      // Prevent excessive project room subscriptions.
-      if (countProjectRooms(socket) >= MAX_PROJECT_ROOMS) {
-        socket.emit("project:error", {
-          code: "PROJECT_ROOM_LIMIT_REACHED",
-          message: "Maximum project room subscriptions reached.",
-        });
-
-        return;
-      }
-
-      // Check whether the requested project exists.
-      const project = await prisma.project.findUnique({
-        where: {
-          id: projectId,
-        },
-        select: {
-          id: true,
-        },
-      });
+      // Check visibility before acknowledging an existing
+      // subscription or creating a new one.
+      const visible = await isVisibleProject(projectId);
 
       if (!hasValidSession(socket)) {
         return;
       }
 
-      if (!project) {
+      if (!visible) {
+        await socket.leave(room);
+
+        if (socket.connected) {
+          socket.emit("project:error", {
+            code: "PROJECT_NOT_FOUND",
+            message: "Project not found",
+          });
+        }
+
+        return;
+      }
+
+      // Prevent excessive project room subscriptions.
+      // Existing subscriptions do not consume another position.
+      if (
+        !socket.rooms.has(room) &&
+        countProjectRooms(socket) >= MAX_PROJECT_ROOMS
+      ) {
         socket.emit("project:error", {
-          code: "PROJECT_NOT_FOUND",
-          message: "Project not found",
+          code: "PROJECT_ROOM_LIMIT_REACHED",
+          message: "Maximum project room subscriptions reached.",
         });
 
         return;
@@ -278,20 +302,72 @@ export function registerProjectSocket(
         return;
       }
 
-      await socket.join(room);
+      try {
+        // Joining an existing room is idempotent.
+        await socket.join(room);
 
-      if (!hasValidSession(socket)) {
+        if (!hasValidSession(socket)) {
+          await socket.leave(room);
+          return;
+        }
+
+        // Recheck visibility after joining to reduce the race
+        // between administrative hiding and room subscription.
+        const stillVisible =
+          await isVisibleProject(projectId);
+
+        if (!hasValidSession(socket)) {
+          await socket.leave(room);
+          return;
+        }
+
+        if (!stillVisible) {
+          await socket.leave(room);
+
+          if (socket.connected) {
+            socket.emit("project:error", {
+              code: "PROJECT_NOT_FOUND",
+              message: "Project not found",
+            });
+          }
+
+          return;
+        }
+
+        // Recheck account authorization after the room join.
+        const finalAuthorization =
+          await isAuthorizedSocket(socket);
+
+        if (!finalAuthorization) {
+          await socket.leave(room);
+          return;
+        }
+
+        // The moderation endpoint may have removed the socket
+        // from the room during the asynchronous checks.
+        if (!socket.rooms.has(room)) {
+          if (socket.connected) {
+            socket.emit("project:error", {
+              code: "PROJECT_NOT_FOUND",
+              message: "Project not found",
+            });
+          }
+
+          return;
+        }
+
+        socket.emit("project:joined", {
+          projectId,
+        });
+
+        console.log(
+          `Socket ${socket.id} joined ${room}`,
+        );
+      } catch (error) {
+        // Fail closed if a post-join database check fails.
         await socket.leave(room);
-        return;
+        throw error;
       }
-
-      socket.emit("project:joined", {
-        projectId,
-      });
-
-      console.log(
-        `Socket ${socket.id} joined ${room}`,
-      );
     });
   });
 

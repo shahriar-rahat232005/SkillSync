@@ -208,9 +208,14 @@ router.get(
           },
         }),
 
-        // Bookmarked project categories.
+        // Bookmarked visible project categories.
         prisma.bookmark.findMany({
-          where: { userId },
+          where: {
+            userId,
+            project: {
+              isHidden: false,
+            },
+          },
           select: {
             project: {
               select: {
@@ -221,9 +226,14 @@ router.get(
           },
         }),
 
-        // Liked project categories.
+        // Liked visible project categories.
         prisma.like.findMany({
-          where: { userId },
+          where: {
+            userId,
+            project: {
+              isHidden: false,
+            },
+          },
           select: {
             project: {
               select: {
@@ -234,11 +244,14 @@ router.get(
           },
         }),
 
-        // Accepted collaboration categories.
+        // Accepted visible collaboration categories.
         prisma.joinRequest.findMany({
           where: {
             userId,
             status: "ACCEPTED",
+            project: {
+              isHidden: false,
+            },
           },
           select: {
             project: {
@@ -250,10 +263,11 @@ router.get(
           },
         }),
 
-        // Eligible project candidates.
+        // Eligible visible project candidates.
         prisma.project.findMany({
           where: {
             status: "OPEN",
+            isHidden: false,
 
             ownerId: {
               not: userId,

@@ -1,10 +1,15 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
+
 import {
   authenticate,
   requireVerifiedEmail,
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware";
+
+import {
+  requireVisibleProject,
+} from "../middleware/project-moderation.middleware";
 
 import {
   createCommentSchema,
@@ -42,11 +47,12 @@ function emitCommentUpdate(projectId: string): void {
   }
 }
 
-// 1. Add a comment to a project.
+// 1. Add a comment to a visible project.
 router.post(
   "/projects/:id/comments",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -65,25 +71,31 @@ router.post(
         return;
       }
 
-      const project = await prisma.project.findUnique({
-        where: { id: projectId },
-        select: {
-          id: true,
-          ownerId: true,
-          title: true,
-        },
-      });
+      const result = await prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`
+            SELECT id
+            FROM Project
+            WHERE id = ${projectId}
+            FOR UPDATE
+          `;
 
-      if (!project) {
-        res.status(404).json({
-          success: false,
-          message: "Project not found",
-        });
-        return;
-      }
+          const project = await tx.project.findUnique({
+            where: {
+              id: projectId,
+              isHidden: false,
+            },
+            select: {
+              id: true,
+              ownerId: true,
+              title: true,
+            },
+          });
 
-      const { comment, totalComments, notification } =
-        await prisma.$transaction(async (tx) => {
+          if (!project) {
+            return null;
+          }
+
           const comment = await tx.comment.create({
             data: {
               content: validation.data.content,
@@ -117,17 +129,27 @@ router.post(
             totalComments,
             notification,
           };
+        },
+      );
+
+      if (!result) {
+        res.status(404).json({
+          success: false,
+          code: "PROJECT_NOT_FOUND",
+          message: "Project not found",
         });
+        return;
+      }
 
       emitCommentUpdate(projectId);
-      publishActivityNotification(notification);
+      publishActivityNotification(result.notification);
 
       res.status(201).json({
         success: true,
         message: "Comment added successfully",
         data: {
-          comment,
-          totalComments,
+          comment: result.comment,
+          totalComments: result.totalComments,
         },
       });
     } catch (error) {
@@ -142,11 +164,12 @@ router.post(
   },
 );
 
-// 2. Get comments for a project.
+// 2. Get comments for a visible project.
 router.get(
   "/projects/:id/comments",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -173,22 +196,21 @@ router.get(
         return;
       }
 
-      const project = await prisma.project.findUnique({
-        where: { id: projectId },
-        select: { id: true },
-      });
+      const result = await prisma.$transaction(
+        async (tx) => {
+          const project = await tx.project.findUnique({
+            where: {
+              id: projectId,
+              isHidden: false,
+            },
+            select: { id: true },
+          });
 
-      if (!project) {
-        res.status(404).json({
-          success: false,
-          message: "Project not found",
-        });
-        return;
-      }
+          if (!project) {
+            return null;
+          }
 
-      const [comments, totalComments] =
-        await prisma.$transaction([
-          prisma.comment.findMany({
+          const comments = await tx.comment.findMany({
             where: { projectId },
             include: {
               user: {
@@ -201,23 +223,40 @@ router.get(
             ],
             skip,
             take: limit,
-          }),
+          });
 
-          prisma.comment.count({
+          const totalComments = await tx.comment.count({
             where: { projectId },
-          }),
-        ]);
+          });
+
+          return {
+            comments,
+            totalComments,
+          };
+        },
+      );
+
+      if (!result) {
+        res.status(404).json({
+          success: false,
+          code: "PROJECT_NOT_FOUND",
+          message: "Project not found",
+        });
+        return;
+      }
 
       res.status(200).json({
         success: true,
         message: "Comments retrieved successfully",
         data: {
-          comments,
+          comments: result.comments,
           pagination: {
             page,
             limit,
-            totalComments,
-            totalPages: Math.ceil(totalComments / limit),
+            totalComments: result.totalComments,
+            totalPages: Math.ceil(
+              result.totalComments / limit,
+            ),
           },
         },
       });
@@ -233,11 +272,12 @@ router.get(
   },
 );
 
-// 3. Edit an existing comment.
+// 3. Edit an existing comment on a visible project.
 router.patch(
   "/projects/:id/comments/:commentId",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
@@ -257,15 +297,82 @@ router.patch(
         return;
       }
 
-      const existingComment =
-        await prisma.comment.findFirst({
-          where: {
-            id: commentId,
-            projectId,
-          },
-        });
+      const result = await prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`
+            SELECT id
+            FROM Project
+            WHERE id = ${projectId}
+            FOR UPDATE
+          `;
 
-      if (!existingComment) {
+          const project = await tx.project.findUnique({
+            where: {
+              id: projectId,
+              isHidden: false,
+            },
+            select: { id: true },
+          });
+
+          if (!project) {
+            return {
+              status: "PROJECT_NOT_FOUND",
+            } as const;
+          }
+
+          const existingComment =
+            await tx.comment.findFirst({
+              where: {
+                id: commentId,
+                projectId,
+              },
+            });
+
+          if (!existingComment) {
+            return {
+              status: "COMMENT_NOT_FOUND",
+            } as const;
+          }
+
+          if (existingComment.userId !== userId) {
+            return {
+              status: "FORBIDDEN",
+            } as const;
+          }
+
+          const comment = await tx.comment.update({
+            where: {
+              id: commentId,
+              projectId,
+              userId,
+            },
+            data: {
+              content: validation.data.content,
+            },
+            include: {
+              user: {
+                select: commentUserSelect,
+              },
+            },
+          });
+
+          return {
+            status: "UPDATED",
+            comment,
+          } as const;
+        },
+      );
+
+      if (result.status === "PROJECT_NOT_FOUND") {
+        res.status(404).json({
+          success: false,
+          code: "PROJECT_NOT_FOUND",
+          message: "Project not found",
+        });
+        return;
+      }
+
+      if (result.status === "COMMENT_NOT_FOUND") {
         res.status(404).json({
           success: false,
           message: "Comment not found",
@@ -273,7 +380,7 @@ router.patch(
         return;
       }
 
-      if (existingComment.userId !== userId) {
+      if (result.status === "FORBIDDEN") {
         res.status(403).json({
           success: false,
           message: "You can only edit your own comments",
@@ -281,29 +388,13 @@ router.patch(
         return;
       }
 
-      const comment = await prisma.comment.update({
-        where: {
-          id: commentId,
-          projectId,
-          userId,
-        },
-        data: {
-          content: validation.data.content,
-        },
-        include: {
-          user: {
-            select: commentUserSelect,
-          },
-        },
-      });
-
       emitCommentUpdate(projectId);
 
       res.status(200).json({
         success: true,
         message: "Comment updated successfully",
         data: {
-          comment,
+          comment: result.comment,
         },
       });
     } catch (error) {
@@ -331,43 +422,61 @@ router.patch(
   },
 );
 
-// 4. Delete an existing comment.
+// 4. Delete an existing comment from a visible project.
 router.delete(
   "/projects/:id/comments/:commentId",
   authenticate,
   requireVerifiedEmail,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res) => {
     try {
       const projectId = req.params.id as string;
       const commentId = req.params.commentId as string;
       const userId = req.userId!;
 
-      const existingComment =
-        await prisma.comment.findFirst({
-          where: {
-            id: commentId,
-            projectId,
-          },
-        });
+      const result = await prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`
+            SELECT id
+            FROM Project
+            WHERE id = ${projectId}
+            FOR UPDATE
+          `;
 
-      if (!existingComment) {
-        res.status(404).json({
-          success: false,
-          message: "Comment not found",
-        });
-        return;
-      }
+          const project = await tx.project.findUnique({
+            where: {
+              id: projectId,
+              isHidden: false,
+            },
+            select: { id: true },
+          });
 
-      if (existingComment.userId !== userId) {
-        res.status(403).json({
-          success: false,
-          message: "You can only delete your own comments",
-        });
-        return;
-      }
+          if (!project) {
+            return {
+              status: "PROJECT_NOT_FOUND",
+            } as const;
+          }
 
-      const totalComments =
-        await prisma.$transaction(async (tx) => {
+          const existingComment =
+            await tx.comment.findFirst({
+              where: {
+                id: commentId,
+                projectId,
+              },
+            });
+
+          if (!existingComment) {
+            return {
+              status: "COMMENT_NOT_FOUND",
+            } as const;
+          }
+
+          if (existingComment.userId !== userId) {
+            return {
+              status: "FORBIDDEN",
+            } as const;
+          }
+
           await tx.comment.delete({
             where: {
               id: commentId,
@@ -376,10 +485,41 @@ router.delete(
             },
           });
 
-          return tx.comment.count({
+          const totalComments = await tx.comment.count({
             where: { projectId },
           });
+
+          return {
+            status: "DELETED",
+            totalComments,
+          } as const;
+        },
+      );
+
+      if (result.status === "PROJECT_NOT_FOUND") {
+        res.status(404).json({
+          success: false,
+          code: "PROJECT_NOT_FOUND",
+          message: "Project not found",
         });
+        return;
+      }
+
+      if (result.status === "COMMENT_NOT_FOUND") {
+        res.status(404).json({
+          success: false,
+          message: "Comment not found",
+        });
+        return;
+      }
+
+      if (result.status === "FORBIDDEN") {
+        res.status(403).json({
+          success: false,
+          message: "You can only delete your own comments",
+        });
+        return;
+      }
 
       emitCommentUpdate(projectId);
 
@@ -388,7 +528,7 @@ router.delete(
         message: "Comment deleted successfully",
         data: {
           commentId,
-          totalComments,
+          totalComments: result.totalComments,
         },
       });
     } catch (error) {

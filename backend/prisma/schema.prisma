@@ -46,6 +46,13 @@ enum NotificationType {
   NEW_RATING
 }
 
+enum ModerationAction {
+  SUSPEND_USER
+  RESTORE_USER
+  HIDE_PROJECT
+  RESTORE_PROJECT
+}
+
 model User {
   id           String  @id @default(cuid())
   fullName     String
@@ -57,6 +64,11 @@ model User {
   role            UserRole @default(USER)
   isEmailVerified Boolean  @default(false)
   isPhoneVerified Boolean  @default(false)
+
+  // Account moderation
+  isSuspended      Boolean   @default(false)
+  suspensionReason String?   @db.Text
+  suspendedAt      DateTime?
 
   // Cloudinary profile picture
   profileImageUrl      String? @db.Text
@@ -104,6 +116,11 @@ model User {
   // Notification relationships
   notifications       Notification[] @relation("NotificationRecipient")
   causedNotifications Notification[] @relation("NotificationActor")
+
+  // Administrative moderation history
+  moderationActions ModerationLog[] @relation("ModerationAdministrator")
+
+  @@index([isSuspended])
 }
 
 model Project {
@@ -112,6 +129,11 @@ model Project {
   description String          @db.Text
   category    ProjectCategory
   status      ProjectStatus   @default(OPEN)
+
+  // Project moderation
+  isHidden         Boolean   @default(false)
+  moderationReason String?   @db.Text
+  hiddenAt         DateTime?
 
   location String?   @db.VarChar(191)
   teamSize Int       @default(2)
@@ -145,6 +167,7 @@ model Project {
 
   @@index([ownerId])
   @@index([category, status])
+  @@index([isHidden, status])
 }
 
 // Cloudinary project file attachments.
@@ -347,4 +370,21 @@ model Notification {
   @@index([actorId])
   @@index([projectId])
   @@index([conversationId])
+}
+
+// Persistent administrative moderation history.
+model ModerationLog {
+  id       String           @id @default(cuid())
+  action   ModerationAction
+  targetId String
+  reason   String           @db.Text
+
+  adminId String
+  admin   User   @relation("ModerationAdministrator", fields: [adminId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@index([adminId, createdAt])
+  @@index([targetId, createdAt])
+  @@index([action, createdAt])
 }

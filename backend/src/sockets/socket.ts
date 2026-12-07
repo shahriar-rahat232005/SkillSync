@@ -25,6 +25,8 @@ function endSocketSession(
     return;
   }
 
+  socket.data.isInitialized = false;
+
   socket.emit("auth:session-ended", {
     code,
     message,
@@ -96,6 +98,8 @@ async function initializeAuthenticatedConnection(
 ): Promise<boolean> {
   try {
     // Join the private user room before rechecking authorization.
+    // This allows administrative suspension to disconnect sockets
+    // even while connection initialization is in progress.
     const userRoom = getUserRoom(userId);
 
     await socket.join(userRoom);
@@ -114,6 +118,7 @@ async function initializeAuthenticatedConnection(
         id: true,
         email: true,
         isEmailVerified: true,
+        isSuspended: true,
       },
     });
 
@@ -128,6 +133,17 @@ async function initializeAuthenticatedConnection(
         socket,
         "USER_NOT_FOUND",
         "User account no longer exists.",
+      );
+
+      return false;
+    }
+
+    // Reject suspended accounts.
+    if (user.isSuspended) {
+      endSocketSession(
+        socket,
+        "ACCOUNT_SUSPENDED",
+        "Your account has been suspended.",
       );
 
       return false;

@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 
 import type {
@@ -13,6 +12,10 @@ import {
   requireVerifiedEmail,
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware";
+
+import {
+  requireVisibleProject,
+} from "../middleware/project-moderation.middleware";
 
 import {
   uploadImage,
@@ -90,7 +93,7 @@ function handleMediaError(
   });
 }
 
-// Validate route IDs and verify project ownership.
+// Validate route IDs and verify visible project ownership.
 async function requireProjectOwner(
   req: AuthenticatedRequest,
   res: Response,
@@ -108,8 +111,13 @@ async function requireProjectOwner(
 
   try {
     const project = await prisma.project.findUnique({
-      where: { id: parsed.data },
-      select: { ownerId: true },
+      where: {
+        id: parsed.data,
+        isHidden: false,
+      },
+      select: {
+        ownerId: true,
+      },
     });
 
     if (!project) {
@@ -151,7 +159,10 @@ router.post(
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const user = await prisma.user.findUnique({
-        where: { id: req.userId! },
+        where: {
+          id: req.userId!,
+          isSuspended: false,
+        },
         select: {
           id: true,
           profileImagePublicId: true,
@@ -178,6 +189,7 @@ router.post(
         const result = await prisma.user.updateMany({
           where: {
             id: user.id,
+            isSuspended: false,
             profileImagePublicId:
               user.profileImagePublicId,
           },
@@ -199,7 +211,7 @@ router.post(
         res.status(409).json({
           success: false,
           message:
-            "Profile picture changed during upload. Please try again.",
+            "Profile picture changed or account unavailable. Please try again.",
         });
         return;
       }
@@ -231,7 +243,10 @@ router.delete(
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const user = await prisma.user.findUnique({
-        where: { id: req.userId! },
+        where: {
+          id: req.userId!,
+          isSuspended: false,
+        },
         select: {
           id: true,
           profileImagePublicId: true,
@@ -249,6 +264,7 @@ router.delete(
       const result = await prisma.user.updateMany({
         where: {
           id: user.id,
+          isSuspended: false,
           profileImagePublicId:
             user.profileImagePublicId,
         },
@@ -261,7 +277,8 @@ router.delete(
       if (result.count === 0) {
         res.status(409).json({
           success: false,
-          message: "Profile picture changed. Please try again.",
+          message:
+            "Profile picture changed or account unavailable. Please try again.",
         });
         return;
       }
@@ -273,7 +290,9 @@ router.delete(
       res.status(200).json({
         success: true,
         message: "Profile picture removed successfully",
-        data: { profileImageUrl: null },
+        data: {
+          profileImageUrl: null,
+        },
       });
     } catch (error) {
       handleMediaError(res, error);
@@ -288,6 +307,7 @@ router.delete(
 router.post(
   "/projects/:id/cover-image",
   ...protectedRoute,
+  requireVisibleProject,
   requireProjectOwner,
   limitConcurrentUploads,
   uploadImage,
@@ -299,6 +319,7 @@ router.post(
         where: {
           id: projectId,
           ownerId: req.userId!,
+          isHidden: false,
         },
         select: {
           id: true,
@@ -327,6 +348,7 @@ router.post(
           where: {
             id: project.id,
             ownerId: req.userId!,
+            isHidden: false,
             coverImagePublicId:
               project.coverImagePublicId,
           },
@@ -348,7 +370,7 @@ router.post(
         res.status(409).json({
           success: false,
           message:
-            "Project changed during upload. Please try again.",
+            "Project changed or became unavailable during upload. Please try again.",
         });
         return;
       }
@@ -377,6 +399,7 @@ router.post(
 router.delete(
   "/projects/:id/cover-image",
   ...protectedRoute,
+  requireVisibleProject,
   requireProjectOwner,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -386,6 +409,7 @@ router.delete(
         where: {
           id: projectId,
           ownerId: req.userId!,
+          isHidden: false,
         },
         select: {
           id: true,
@@ -405,6 +429,7 @@ router.delete(
         where: {
           id: project.id,
           ownerId: req.userId!,
+          isHidden: false,
           coverImagePublicId:
             project.coverImagePublicId,
         },
@@ -417,7 +442,8 @@ router.delete(
       if (result.count === 0) {
         res.status(409).json({
           success: false,
-          message: "Project changed. Please try again.",
+          message:
+            "Project changed or became unavailable. Please try again.",
         });
         return;
       }
@@ -429,7 +455,9 @@ router.delete(
       res.status(200).json({
         success: true,
         message: "Project cover removed successfully",
-        data: { coverImageUrl: null },
+        data: {
+          coverImageUrl: null,
+        },
       });
     } catch (error) {
       handleMediaError(res, error);
@@ -456,6 +484,7 @@ const attachmentSelect = {
 router.post(
   "/projects/:id/attachments",
   ...protectedRoute,
+  requireVisibleProject,
   requireProjectOwner,
   limitConcurrentUploads,
   uploadAttachment,
@@ -464,7 +493,9 @@ router.post(
       const projectId = mediaIdSchema.parse(req.params.id);
 
       const count = await prisma.projectAttachment.count({
-        where: { projectId },
+        where: {
+          projectId,
+        },
       });
 
       if (count >= MAX_PROJECT_ATTACHMENTS) {
@@ -485,11 +516,15 @@ router.post(
 
       try {
         attachment = await prisma.$transaction(async (tx) => {
+          // Serialize attachment creation with project
+          // deletion and administrative visibility changes.
           const projects = await tx.$queryRaw<
             { id: string; ownerId: string }[]
           >`
-            SELECT id, ownerId FROM Project
+            SELECT id, ownerId
+            FROM Project
             WHERE id = ${projectId}
+              AND isHidden = FALSE
             FOR UPDATE
           `;
 
@@ -502,7 +537,9 @@ router.post(
 
           const currentCount =
             await tx.projectAttachment.count({
-              where: { projectId },
+              where: {
+                projectId,
+              },
             });
 
           if (currentCount >= MAX_PROJECT_ATTACHMENTS) {
@@ -547,7 +584,9 @@ router.post(
       res.status(201).json({
         success: true,
         message: "Attachment uploaded successfully",
-        data: { attachment },
+        data: {
+          attachment,
+        },
       });
     } catch (error) {
       handleMediaError(res, error);
@@ -556,12 +595,13 @@ router.post(
 );
 
 // ======================================================
-// 6. Retrieve project attachments
+// 6. Retrieve visible project attachments
 // ======================================================
 
 router.get(
   "/projects/:id/attachments",
   ...protectedRoute,
+  requireVisibleProject,
   async (req: AuthenticatedRequest, res: Response) => {
     const parsed = mediaIdSchema.safeParse(req.params.id);
 
@@ -575,7 +615,10 @@ router.get(
 
     try {
       const project = await prisma.project.findUnique({
-        where: { id: parsed.data },
+        where: {
+          id: parsed.data,
+          isHidden: false,
+        },
         select: {
           id: true,
           attachments: {
@@ -610,12 +653,13 @@ router.get(
 );
 
 // ======================================================
-// 7. Delete a project attachment
+// 7. Delete a visible project attachment
 // ======================================================
 
 router.delete(
   "/projects/:id/attachments/:attachmentId",
   ...protectedRoute,
+  requireVisibleProject,
   requireProjectOwner,
   async (req: AuthenticatedRequest, res: Response) => {
     const parsed = mediaIdSchema.safeParse(
@@ -633,16 +677,82 @@ router.delete(
     try {
       const projectId = mediaIdSchema.parse(req.params.id);
 
-      const attachment =
-        await prisma.projectAttachment.findFirst({
-          where: {
-            id: parsed.data,
-            projectId,
-            project: { ownerId: req.userId! },
-          },
-        });
+      const operation = await prisma.$transaction(
+        async (tx) => {
+          // Prevent concurrent project hiding while
+          // removing an attachment.
+          const projects = await tx.$queryRaw<
+            { id: string; ownerId: string }[]
+          >`
+            SELECT id, ownerId
+            FROM Project
+            WHERE id = ${projectId}
+              AND isHidden = FALSE
+            FOR UPDATE
+          `;
 
-      if (!attachment) {
+          if (
+            projects.length === 0 ||
+            projects[0].ownerId !== req.userId
+          ) {
+            return {
+              status: "NOT_FOUND",
+            } as const;
+          }
+
+          const attachment =
+            await tx.projectAttachment.findFirst({
+              where: {
+                id: parsed.data,
+                projectId,
+                project: {
+                  ownerId: req.userId!,
+                  isHidden: false,
+                },
+              },
+            });
+
+          if (!attachment) {
+            return {
+              status: "NOT_FOUND",
+            } as const;
+          }
+
+          if (
+            attachment.resourceType !== "image" &&
+            attachment.resourceType !== "raw"
+          ) {
+            return {
+              status: "INVALID_RESOURCE_TYPE",
+            } as const;
+          }
+
+          const result =
+            await tx.projectAttachment.deleteMany({
+              where: {
+                id: attachment.id,
+                projectId,
+                project: {
+                  ownerId: req.userId!,
+                  isHidden: false,
+                },
+              },
+            });
+
+          if (result.count === 0) {
+            return {
+              status: "NOT_FOUND",
+            } as const;
+          }
+
+          return {
+            status: "DELETED",
+            attachment,
+          } as const;
+        },
+      );
+
+      if (operation.status === "NOT_FOUND") {
         res.status(404).json({
           success: false,
           message: "Attachment not found",
@@ -650,10 +760,7 @@ router.delete(
         return;
       }
 
-      if (
-        attachment.resourceType !== "image" &&
-        attachment.resourceType !== "raw"
-      ) {
+      if (operation.status === "INVALID_RESOURCE_TYPE") {
         res.status(500).json({
           success: false,
           message: "Invalid stored media resource type",
@@ -661,33 +768,18 @@ router.delete(
         return;
       }
 
-      const result =
-        await prisma.projectAttachment.deleteMany({
-          where: {
-            id: attachment.id,
-            projectId,
-            project: { ownerId: req.userId! },
-          },
-        });
-
-      if (result.count === 0) {
-        res.status(404).json({
-          success: false,
-          message: "Attachment no longer exists",
-        });
-        return;
-      }
-
+      // Delete cloud media only after the database
+      // transaction has successfully committed.
       await deleteMediaSafely(
-        attachment.publicId,
-        attachment.resourceType as MediaResourceType,
+        operation.attachment.publicId,
+        operation.attachment.resourceType as MediaResourceType,
       );
 
       res.status(200).json({
         success: true,
         message: "Attachment deleted successfully",
         data: {
-          attachmentId: attachment.id,
+          attachmentId: operation.attachment.id,
         },
       });
     } catch (error) {

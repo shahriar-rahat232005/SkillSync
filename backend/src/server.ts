@@ -15,6 +15,16 @@ import chatRoutes from "./routes/chat.routes";
 import notificationRoutes from "./routes/notification.routes";
 import mediaRoutes from "./routes/media.routes";
 import aiRoutes from "./routes/ai.routes";
+import adminRoutes from "./routes/admin.routes";
+import moderationRoutes from "./routes/moderation.routes";
+
+import {
+  preventSuspendedLogin,
+} from "./middleware/login-moderation.middleware";
+
+import {
+  createRateLimiter,
+} from "./middleware/rate-limit.middleware";
 
 import { initializeSocket } from "./sockets/socket";
 
@@ -26,7 +36,6 @@ const app = express();
 
 const PORT = Number(process.env.PORT) || 3000;
 
-// Configure CORS for local web development.
 app.use(
   cors({
     origin:
@@ -52,10 +61,8 @@ app.use(
   }),
 );
 
-// Create a shared HTTP server.
 const httpServer = createServer(app);
 
-// Initialize the central Socket.IO manager.
 initializeSocket(httpServer);
 
 app.use(express.json());
@@ -68,8 +75,23 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// Preserve all existing REST API routes.
+// Reject suspended accounts before the existing login handler.
+app.post(
+  "/api/auth/login",
+  createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 30,
+    keyType: "ip",
+  }),
+  preventSuspendedLogin,
+);
+
+// Authentication and administration.
 app.use("/api/auth", authRoutes);
+app.use("/api/admin", adminRoutes);
+app.use("/api/admin", moderationRoutes);
+
+// Existing REST APIs.
 app.use("/api", mediaRoutes);
 app.use("/api/projects", projectRoutes);
 app.use("/api", joinRequestRoutes);
@@ -81,7 +103,6 @@ app.use("/api", chatRoutes);
 app.use("/api", notificationRoutes);
 app.use("/api/ai", aiRoutes);
 
-// Initialize GraphQL before accepting requests.
 async function startServer(): Promise<void> {
   await initializeGraphQL(
     app,
@@ -95,6 +116,10 @@ async function startServer(): Promise<void> {
 
     console.log(
       `GraphQL API: http://localhost:${PORT}/api/graphql`,
+    );
+
+    console.log(
+      `Admin API: http://localhost:${PORT}/api/admin`,
     );
 
     console.log(

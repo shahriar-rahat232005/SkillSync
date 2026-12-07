@@ -1,5 +1,9 @@
+import type {
+  Request,
+  Response,
+  NextFunction,
+} from "express";
 
-import type { Request, Response, NextFunction } from "express";
 import { verifyAuthToken } from "../config/auth";
 import { prisma } from "../lib/prisma";
 
@@ -23,6 +27,7 @@ export async function authenticate(
       success: false,
       message: "Authentication token is required",
     });
+
     return;
   }
 
@@ -33,6 +38,7 @@ export async function authenticate(
       success: false,
       message: "Authentication token is required",
     });
+
     return;
   }
 
@@ -46,6 +52,7 @@ export async function authenticate(
       success: false,
       message: "Invalid or expired authentication token",
     });
+
     return;
   }
 
@@ -59,6 +66,7 @@ export async function authenticate(
         id: true,
         email: true,
         isEmailVerified: true,
+        isSuspended: true,
       },
     });
 
@@ -68,6 +76,19 @@ export async function authenticate(
         success: false,
         message: "User account no longer exists",
       });
+
+      return;
+    }
+
+    // Prevent suspended accounts from accessing protected APIs.
+    if (user.isSuspended) {
+      res.status(403).json({
+        success: false,
+        code: "ACCOUNT_SUSPENDED",
+        message:
+          "Your account has been suspended. Please contact an administrator.",
+      });
+
       return;
     }
 
@@ -82,6 +103,7 @@ export async function authenticate(
       success: false,
       message: "Unable to authenticate user. Please try again.",
     });
+
     return;
   }
 
@@ -101,6 +123,7 @@ export function requireVerifiedEmail(
       success: false,
       message: "Authentication is required",
     });
+
     return;
   }
 
@@ -111,6 +134,7 @@ export function requireVerifiedEmail(
       message: "Please verify your email address to continue",
       code: "EMAIL_VERIFICATION_REQUIRED",
     });
+
     return;
   }
 
