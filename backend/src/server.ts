@@ -2,7 +2,10 @@ import "dotenv/config";
 
 import express from "express";
 import cors from "cors";
+
 import { createServer } from "node:http";
+
+import { corsOptions } from "./config/cors";
 
 import authRoutes from "./routes/auth.routes";
 import projectRoutes from "./routes/project.routes";
@@ -39,33 +42,62 @@ import {
 
 const app = express();
 
+const isProduction =
+  process.env.NODE_ENV === "production";
+
 const PORT =
   Number(process.env.PORT) || 3000;
 
-app.use(
-  cors({
-    origin:
-      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
+const HOST = isProduction
+  ? "0.0.0.0"
+  : "localhost";
 
-    methods: [
-      "GET",
-      "POST",
-      "PUT",
-      "PATCH",
-      "DELETE",
-      "OPTIONS",
-    ],
+app.disable("x-powered-by");
 
-    allowedHeaders: [
-      "Content-Type",
-      "Authorization",
-      "Apollo-Require-Preflight",
-      "X-Apollo-Operation-Name",
-    ],
-
-    credentials: true,
-  }),
+const trustProxy = Number(
+  process.env.TRUST_PROXY_HOPS ?? "0",
 );
+
+if (
+  !Number.isInteger(trustProxy) ||
+  trustProxy < 0
+) {
+  throw new Error(
+    "Invalid TRUST_PROXY_HOPS configuration.",
+  );
+}
+
+if (trustProxy > 0) {
+  app.set("trust proxy", trustProxy);
+}
+
+app.use((_req, res, next) => {
+  res.setHeader(
+    "X-Content-Type-Options",
+    "nosniff",
+  );
+
+  res.setHeader(
+    "X-Frame-Options",
+    "DENY",
+  );
+
+  res.setHeader(
+    "Referrer-Policy",
+    "no-referrer",
+  );
+
+  if (isProduction) {
+    res.setHeader(
+      "Strict-Transport-Security",
+      "max-age=31536000",
+    );
+  }
+
+  next();
+});
+
+app.use(cors(corsOptions));
 
 const httpServer = createServer(app);
 
@@ -74,6 +106,11 @@ initializeSocket(httpServer);
 app.use(express.json());
 
 app.get("/api/health", (_req, res) => {
+  res.setHeader(
+    "Cache-Control",
+    "no-store",
+  );
+
   res.status(200).json({
     success: true,
     message: "SkillSync backend is running",
@@ -124,23 +161,37 @@ async function startServer(): Promise<void> {
     httpServer,
   );
 
-  httpServer.listen(PORT, () => {
-    console.log(
-      `SkillSync backend running at http://localhost:${PORT}`,
-    );
+  // Keep local emulator and browser access working.
+  // Production hosting requires binding to all interfaces.
+  httpServer.listen(
+    PORT,
+    "0.0.0.0",
+    () => {
+      console.log(
+        `SkillSync backend running at http://${HOST}:${PORT}`,
+      );
 
-    console.log(
-      `GraphQL API: http://localhost:${PORT}/api/graphql`,
-    );
+      console.log(
+        `GraphQL API initialized at /api/graphql`,
+      );
 
-    console.log(
-      `Admin API: http://localhost:${PORT}/api/admin`,
-    );
+      console.log(
+        `Admin API initialized at /api/admin`,
+      );
 
-    console.log(
-      "Socket.IO server initialized",
-    );
-  });
+      console.log(
+        "Socket.IO server initialized",
+      );
+
+      console.log(
+        `Environment: ${
+          isProduction
+            ? "production"
+            : "development"
+        }`,
+      );
+    },
+  );
 }
 
 startServer().catch((error) => {

@@ -1,17 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Allow the app to access the internet -->
+    <!-- Internet access -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Allow the app to access device location -->
+    <!-- Device location -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <application
-        android:label="skillsync"
+        android:label="SkillSync"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"
@@ -34,14 +34,12 @@
 
         </activity>
 
-        <!-- Required by Flutter -->
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
 
     </application>
 
-    <!-- Required for Android text-processing visibility -->
     <queries>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />

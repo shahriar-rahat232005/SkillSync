@@ -1,5 +1,6 @@
 import type { Server as HttpServer } from "node:http";
 import { Server, type Socket } from "socket.io";
+import { isAllowedOrigin } from "../config/cors";
 
 import { prisma } from "../lib/prisma";
 import { authenticateSocket } from "../middleware/socket-auth.middleware";
@@ -229,7 +230,22 @@ export function initializeSocket(
     return io;
   }
 
-  io = new Server(httpServer);
+  io = new Server(httpServer, {
+    cors: {
+      origin(origin, callback) {
+        callback(null, isAllowedOrigin(origin));
+      },
+      methods: ["GET", "POST"],
+      credentials: true,
+    },
+
+    allowRequest(request, callback) {
+      callback(
+        null,
+        isAllowedOrigin(request.headers.origin),
+      );
+    },
+  });
 
   // Authenticate incoming socket connections.
   io.use(authenticateSocket);
