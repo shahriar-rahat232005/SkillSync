@@ -5,12 +5,47 @@ import 'package:http/http.dart' as http;
 import '../core/config/api_config.dart';
 import '../models/project.dart';
 import 'api_service.dart';
+import 'graphql_service.dart';
 
 class ProjectService {
   static const String _baseUrl = ApiConfig.baseUrl;
 
-  // Discover projects with optional search, category,
-  // skills, and location filters.
+  // Shared GraphQL fields compatible with Project.fromJson.
+  static const String _projectFields = '''
+    id
+    title
+    description
+    category
+    status
+    location
+    teamSize
+    deadline
+    latitude
+    longitude
+    youtubeVideoId
+    coverImageUrl
+    ownerId
+    createdAt
+    updatedAt
+
+    owner {
+      id
+      fullName
+      username
+      profileImageUrl
+    }
+
+    requiredSkills {
+      id
+      skillName
+    }
+
+    _count {
+      joinRequests
+    }
+  ''';
+
+  // GraphQL project discovery.
   static Future<List<Project>> getProjects({
     int page = 1,
     int limit = 10,
@@ -22,38 +57,67 @@ class ProjectService {
     final selectedSkills = skills
         ?.map((skill) => skill.trim())
         .where((skill) => skill.isNotEmpty)
+        .toSet()
         .toList();
 
-    final queryParameters = <String, String>{
-      'page': page.toString(),
-      'limit': limit.toString(),
+    final filter = <String, dynamic>{
       if (category != null && category.isNotEmpty) 'category': category,
       if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
       if (selectedSkills != null && selectedSkills.isNotEmpty)
-        'skills': selectedSkills.join(','),
+        'skills': selectedSkills,
       if (location != null && location.trim().isNotEmpty)
         'location': location.trim(),
     };
 
-    final uri = Uri.parse('$_baseUrl/projects')
-        .replace(queryParameters: queryParameters);
+    const document =
+        r'''
+      query DiscoverProjects(
+        $page: Int!
+        $limit: Int!
+        $filter: ProjectFilter
+      ) {
+        projects(
+          page: $page
+          limit: $limit
+          filter: $filter
+        ) {
+          projects {
+            ...ProjectFields
+          }
 
-    final response = await http.get(
-      uri,
-      headers: await ApiService.getAuthHeaders(),
+          pagination {
+            page
+            limit
+            total
+            totalPages
+            hasNextPage
+            hasPreviousPage
+          }
+        }
+      }
+    '''
+        '''
+      fragment ProjectFields on Project {
+        $_projectFields
+      }
+    ''';
+
+    final data = await GraphQLService.query(
+      document: document,
+      operationName: 'DiscoverProjects',
+      variables: {'page': page, 'limit': limit, 'filter': filter},
     );
 
-    final data = _handleResponse(response);
-    final responseData = data['data'];
+    final projectPage = data['projects'];
 
-    if (responseData is! Map<String, dynamic>) {
-      throw Exception('Invalid projects response from server.');
+    if (projectPage is! Map<String, dynamic>) {
+      throw const GraphQLException('Invalid projects response from server.');
     }
 
-    final projectsJson = responseData['projects'];
+    final projectsJson = projectPage['projects'];
 
     if (projectsJson is! List) {
-      throw Exception('Project list was not received.');
+      throw const GraphQLException('Project list was not received.');
     }
 
     return projectsJson
@@ -137,30 +201,46 @@ class ProjectService {
     return projects;
   }
 
-  // Retrieve details of a single project.
+  // GraphQL retrieval of a single project.
   static Future<Project> getProjectById(String projectId) async {
-    final response = await http.get(
-      Uri.parse('$_baseUrl/projects/$projectId'),
-      headers: await ApiService.getAuthHeaders(),
+    const document =
+        r'''
+      query GetProject($id: ID!) {
+        project(id: $id) {
+          ...ProjectFields
+        }
+      }
+    '''
+        '''
+      fragment ProjectFields on Project {
+        $_projectFields
+      }
+    ''';
+
+    final data = await GraphQLService.query(
+      document: document,
+      operationName: 'GetProject',
+      variables: {'id': projectId},
     );
 
-    final data = _handleResponse(response);
-    final responseData = data['data'];
+    final projectJson = data['project'];
 
-    if (responseData is! Map<String, dynamic>) {
-      throw Exception('Invalid project details response.');
+    if (projectJson == null) {
+      throw const GraphQLException(
+        'Project not found.',
+        code: 'NOT_FOUND',
+        statusCode: 404,
+      );
     }
 
-    final projectJson = responseData['project'];
-
     if (projectJson is! Map<String, dynamic>) {
-      throw Exception('Project information was not received.');
+      throw const GraphQLException('Invalid project details response.');
     }
 
     return Project.fromJson(projectJson);
   }
 
-  // Create a new project with optional map location and YouTube video.
+  // REST: Create a project.
   static Future<Project> createProject({
     required String title,
     required String description,
@@ -206,9 +286,8 @@ class ProjectService {
     return Project.fromJson(projectJson);
   }
 
-  // Update an existing project.
-  // The updates map also supports latitude, longitude and youtubeVideoId.
-  // Explicit null values remove previously saved optional fields.
+  // REST: Update an existing project.
+  // Explicit null values remove optional fields.
   static Future<Project> updateProject({
     required String projectId,
     required Map<String, dynamic> updates,
@@ -235,7 +314,7 @@ class ProjectService {
     return Project.fromJson(projectJson);
   }
 
-  // Update the lifecycle status of a project.
+  // REST: Update project lifecycle status.
   static Future<Project> updateProjectStatus({
     required String projectId,
     required String status,
@@ -249,7 +328,8 @@ class ProjectService {
     final response = await http
         .patch(
           Uri.parse(
-            '$_baseUrl/projects/${Uri.encodeComponent(projectId)}/status',
+            '$_baseUrl/projects/'
+            '${Uri.encodeComponent(projectId)}/status',
           ),
           headers: await ApiService.getAuthHeaders(),
           body: jsonEncode({'status': status}),
@@ -272,7 +352,7 @@ class ProjectService {
     return Project.fromJson(projectJson);
   }
 
-  // Delete an existing project.
+  // REST: Delete an existing project.
   static Future<void> deleteProject(String projectId) async {
     final response = await http.delete(
       Uri.parse('$_baseUrl/projects/$projectId'),
@@ -282,7 +362,7 @@ class ProjectService {
     _handleResponse(response);
   }
 
-  // Handle API responses.
+  // Handle existing REST API responses.
   static Map<String, dynamic> _handleResponse(http.Response response) {
     final Map<String, dynamic> data =
         jsonDecode(response.body) as Map<String, dynamic>;

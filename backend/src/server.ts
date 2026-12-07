@@ -1,3 +1,4 @@
+import "dotenv/config";
 
 import express from "express";
 import cors from "cors";
@@ -17,17 +18,38 @@ import aiRoutes from "./routes/ai.routes";
 
 import { initializeSocket } from "./sockets/socket";
 
+import {
+  initializeGraphQL,
+} from "./graphql/server";
+
 const app = express();
+
 const PORT = Number(process.env.PORT) || 3000;
 
 // Configure CORS for local web development.
 app.use(
   cors({
-    origin: /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+    origin:
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
+
+    methods: [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+      "OPTIONS",
+    ],
+
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "Apollo-Require-Preflight",
+      "X-Apollo-Operation-Name",
+    ],
+
     credentials: true,
-  })
+  }),
 );
 
 // Create a shared HTTP server.
@@ -46,7 +68,7 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// REST API routes.
+// Preserve all existing REST API routes.
 app.use("/api/auth", authRoutes);
 app.use("/api", mediaRoutes);
 app.use("/api/projects", projectRoutes);
@@ -59,8 +81,33 @@ app.use("/api", chatRoutes);
 app.use("/api", notificationRoutes);
 app.use("/api/ai", aiRoutes);
 
-// Start the shared HTTP server.
-httpServer.listen(PORT, () => {
-  console.log(`SkillSync backend running at http://localhost:${PORT}`);
-  console.log("Socket.IO server initialized");
+// Initialize GraphQL before accepting requests.
+async function startServer(): Promise<void> {
+  await initializeGraphQL(
+    app,
+    httpServer,
+  );
+
+  httpServer.listen(PORT, () => {
+    console.log(
+      `SkillSync backend running at http://localhost:${PORT}`,
+    );
+
+    console.log(
+      `GraphQL API: http://localhost:${PORT}/api/graphql`,
+    );
+
+    console.log(
+      "Socket.IO server initialized",
+    );
+  });
+}
+
+startServer().catch((error) => {
+  console.error(
+    "Unable to start SkillSync backend:",
+    error,
+  );
+
+  process.exit(1);
 });
